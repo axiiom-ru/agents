@@ -18,7 +18,7 @@
 1. **РЕГЛАМЕНТЫ** — цикл задачи: [WORKFLOW.md](./WORKFLOW.md); права и границы: PROTOCOL.md;
    правила ролей: docs/AGENT-RULES.md, docs/COORDINATOR-RULES.md;
    словарь меток: docs/KNOWLEDGE-BASE.md + schema/bus.json
-2. **УПРЯЖЬ** — контур harness v4.2: docs/harness/AGENT-HARNESS.md;
+2. **УПРЯЖЬ** — контур harness v4.2: [HARNESS.md](./HARNESS.md);
    навыки: skills/README.md (правки только в skills/, зеркала генерируются)
 3. **ПАМЯТЬ** — слои canon/active/archive: [MEMORY.md](./MEMORY.md);
    куда класть неживое: docs/ARCHIVE-MAP.md

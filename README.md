@@ -15,7 +15,7 @@
 |---|---|---|
 | Вход | `AGENTS.md` · `MEMORY.md` (память — рядом с входом) | ≤60 / ≤120 |
 | Регламенты | `WORKFLOW.md` · `PROTOCOL.md` · `docs/AGENT-RULES.md` · `docs/COORDINATOR-RULES.md` | ≤150 / ≤120 / ≤120 / ≤120 |
-| Упряжь | `docs/harness/AGENT-HARNESS.md` (v4.2) · `skills/README.md` · `agents/` (роли) | ≤150 / ≤80 / ≤30 |
+| Упряжь | [HARNESS.md](./HARNESS.md) (v4.2) · `skills/README.md` · `agents/` (роли) | 378 / ≤80 / ≤30 |
 | Память | [MEMORY.md](./MEMORY.md) · [docs/ARCHIVE-MAP.md](./docs/ARCHIVE-MAP.md) · [docs/templates/HANDOFF.template.md](./docs/templates/HANDOFF.template.md) | ≤120 / ≤40 / ≤30 |
 | Решения | `docs/decisions/` (ADR, ≤20 строк карточка; заводить только для размера L) | ≤20 |
 | Статус | `STATUS.md` (дата ≥ последней правки канона) | ≤15 |
