@@ -1,0 +1,74 @@
+{
+  "schema_version": "1.0",
+  "project": {
+    "slug": "example",
+    "repo": "example-org/example-repo",
+    "canon_prefix": ""
+  },
+  "pool_label": "to:pool",
+  "branch_prefixes": [
+    "canon-clean",
+    "work",
+    "ext",
+    "agent",
+    "audit",
+    "coord"
+  ],
+  "roster": [
+    {
+      "id": "auditor",
+      "name": "Auditor",
+      "mode": "direct_gh",
+      "description": "Read-only map of the radius; findings with path:line evidence"
+    },
+    {
+      "id": "researcher",
+      "name": "Researcher",
+      "mode": "direct_gh",
+      "description": "Real options and decision inputs; no invented alternatives"
+    },
+    {
+      "id": "executor",
+      "name": "Executor",
+      "mode": "direct_gh",
+      "description": "Fresh subagent; exact diff in radius + delivery letter"
+    },
+    {
+      "id": "reviewer",
+      "name": "Reviewer",
+      "mode": "direct_gh",
+      "description": "Non-author verification; verdict on the exact commit"
+    }
+  ],
+  "env_skills": [],
+  "custom_board_fields": [],
+  "memory_root": "memory",
+  "memory_required": true,
+  "regress": [
+    "python3 tests/regression.py"
+  ],
+  "custodians": [
+    {
+      "id": "watcher-memory",
+      "kind": "memory-gardener",
+      "check": "python3 scripts/memory-lint",
+      "cadence": "daily"
+    },
+    {
+      "id": "watcher-docs",
+      "kind": "doc-linter",
+      "check": "python3 tests/regression.py",
+      "cadence": "daily"
+    }
+  ],
+  "banned_names": [
+    "project-owner-org",
+    "reference-client"
+  ],
+  "owner_identities": [
+    "owner@example.com"
+  ],
+  "owner_names": [
+    "Project Owner"
+  ]
+}

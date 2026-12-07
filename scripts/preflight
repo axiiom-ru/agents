@@ -1,0 +1,760 @@
+#!/usr/bin/env python3
+"""preflight — the single pre-push check for executor, reviewer, and CI.
+
+One run checks (canon in the repo root or a workflow/ subdirectory alike):
+1) work is not happening directly on main (except --ci-main in GitHub Actions)
+   and the branch prefix is in project.json branch_prefixes (prefix gate);
+2) no conflict markers, no trailing whitespace (git diff --check);
+3) bash -n of all shell scripts and git hooks;
+4) the single dictionary schema/bus.json (46 core labels + the project overlay
+   project.json + 21 markers) is in sync with scripts and docs; AGENTS.md <= 60
+   lines; agents/* role cards and skills/*; live-canon sterility (Purity &
+   Portability Gate); 0 broken local links; no autoclose keywords in templates;
+5) the allowed file radius (--allow path1,path2);
+6) the memory layer: scripts/memory-lint with the fixed root resolve
+   (--root > ZCODE_MEMORY_ROOT > memory_root > overlay memory_base+slug;
+   unconfigured — an honest memory=off);
+7) unit tests (full, or --quick without the long wait-signal sleep tests).
+
+Prints a verified Proof-of-Work receipt for the delivery letter.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CLOSING_RE = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#", re.I)
+
+# "Which canon" metric: fingerprint of key live-canon files inside the receipt.
+# The coordinator sees which canon version the agent worked against (measurable,
+# not a feeling). Composition: the entry point, the lifecycle contract, the single
+# Fast-Track source, and the machine dictionary; sha7 as in the canon.
+CANON_FINGERPRINT_FILES = (
+    "AGENTS.md",
+    "PROTOCOL.md",
+    "WORKFLOW.md",
+    "agents/collegium.md",
+    "schema/bus.json",
+)
+
+
+def canon_fingerprint(root: Path = ROOT) -> str:
+    """sha7 over the key canon files (working tree, as the gate checks it)."""
+    digest = hashlib.sha256()
+    for rel in CANON_FINGERPRINT_FILES:
+        path = root / rel
+        digest.update(rel.encode("utf-8"))
+        digest.update(path.read_bytes() if path.is_file() else b"<missing>")
+    return digest.hexdigest()[:7]
+
+
+# Deduplication: single sources + pointers. Regression guard: the canon markers
+# and pointers must exist, or the full definitions return as duplicates.
+DEDUP_GUARD = (
+    ("agents/collegium.md", "single source"),
+    ("skills/adversarial-review/SKILL.md", "Single source of REVIEWER_KICK"),
+    ("agents/README.md", "collegium.md) §3"),
+    ("agents/reviewer.md", "never approve your own commit"),
+    ("WORKFLOW.md", "agents/collegium.md §3"),
+    ("AGENTS.md", "agents/collegium.md) §3"),
+    ("BUS.md", "schema/bus.json"),
+    ("docs/KNOWLEDGE-BASE.md", "Not a source of norms"),
+)
+
+
+def check_dedup_guard(root: Path = ROOT) -> list[str]:
+    """Pure function: dedup-guard violations (empty = dedup intact)."""
+    errors: list[str] = []
+    for rel, needle in DEDUP_GUARD:
+        path = root / rel
+        if not path.is_file():
+            errors.append(f"dedup guard: missing {rel}")
+        elif needle not in path.read_text(encoding="utf-8"):
+            errors.append(
+                f"dedup guard: {rel} lost the marker/pointer \"{needle}\" "
+                "(single source of deduplication)"
+            )
+    return errors
+
+
+def run(cmd: list[str], check: bool = True, env: dict[str, str] | None = None, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, cwd=cwd, text=True, capture_output=True, check=check, env=env)
+
+
+def detect_git_toplevel() -> Path:
+    res = run(["git", "rev-parse", "--show-toplevel"], check=False)
+    if res.returncode == 0 and res.stdout.strip():
+        return Path(res.stdout.strip()).resolve()
+    return ROOT
+
+
+def install_hooks() -> str:
+    hooks_dir = ROOT / ".githooks"
+    if not (hooks_dir / "pre-push").is_file():
+        raise RuntimeError(".githooks/pre-push not found")
+    for script in [
+        hooks_dir / "pre-push",
+        ROOT / "scripts" / "wait-signal",
+        ROOT / "scripts" / "spawn-pack",
+        ROOT / "scripts" / "install-skills",
+        ROOT / "scripts" / "preflight",
+        ROOT / "scripts" / "agent-runner",
+        ROOT / "scripts" / "memory-lint",
+        ROOT / "scripts" / "custodian",
+        ROOT / "scripts" / "project_overlay.py",
+        ROOT / "scripts" / "create-labels.sh",
+        ROOT / "scripts" / "project-apply.sh",
+    ]:
+        if script.is_file():
+            script.chmod(script.stat().st_mode | 0o111)
+    git_top = detect_git_toplevel()
+    try:
+        hooks_rel = hooks_dir.resolve().relative_to(git_top).as_posix()
+    except ValueError:
+        hooks_rel = ".githooks"
+    run(["git", "config", "core.hooksPath", hooks_rel], cwd=git_top)
+    return hooks_rel
+
+
+# Form prefixes create-labels.sh might have prepended to descriptions; stripped
+# during description comparison (see label_description_diffs, step 2a).
+LABEL_DESCRIPTION_PREFIXES = ("status:", "type:", "flag:", "size s:", "size m:", "size l:")
+
+
+def normalize_label_description(text: str) -> str:
+    """Normalize a label description: strip a form prefix, collapse spaces, lowercase."""
+    lowered = text.strip().lower()
+    for prefix in LABEL_DESCRIPTION_PREFIXES:
+        if lowered.startswith(prefix):
+            lowered = lowered[len(prefix):]
+            break
+    return " ".join(lowered.split())
+
+
+def label_description_diffs(schema_descriptions: dict[str, str], script_specs: dict[str, str]) -> list[str]:
+    """Compare label descriptions schema/bus.json vs create-labels.sh.
+
+    Normalization rule: the script description may carry a form prefix — stripped
+    from both sides (case-insensitive), spaces collapsed. After normalization a
+    match is exact equality OR the bus.json description appearing as a substring
+    of the script description (meaningful additions allowed; meaning substitution
+    is not). Any other divergence goes into the diff.
+    """
+    diffs: list[str] = []
+    for name, bus_description in schema_descriptions.items():
+        script_description = script_specs.get(name)
+        if script_description is None:
+            continue  # a missing name is already caught by the name-set comparison
+        norm_bus = normalize_label_description(bus_description)
+        norm_script = normalize_label_description(script_description)
+        if norm_bus != norm_script and norm_bus not in norm_script:
+            diffs.append(f"{name}: bus.json={bus_description!r} vs script={script_description!r}")
+    return diffs
+
+
+def check_schema_and_canon() -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    schema_path = ROOT / "schema" / "bus.json"
+    if not schema_path.is_file():
+        return ["schema/bus.json is missing"]
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    git_top = detect_git_toplevel()
+
+    # 1. Root AGENTS.md of the canon <= 60 lines
+    agents_root = ROOT / "AGENTS.md"
+    if not agents_root.is_file():
+        errors.append("the canon AGENTS.md is missing")
+    else:
+        line_count = len(agents_root.read_text(encoding="utf-8").splitlines())
+        if line_count > 60:
+            errors.append(f"AGENTS.md exceeded the 60-line limit: now {line_count}")
+
+    # 2. 46 core labels + the optional project.json roster == planned_labels(create-labels.sh)
+    schema_labels = [
+        entry["name"]
+        for group in schema["label_groups"].values()
+        for entry in group["values"]
+    ]
+    if len(schema_labels) != 46 or len(set(schema_labels)) != 46:
+        errors.append(f"schema/bus.json must hold 46 unique core labels; now {len(schema_labels)}")
+
+    if str(ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(ROOT / "scripts"))
+    if str(ROOT / "tests") not in sys.path:
+        sys.path.insert(0, str(ROOT / "tests"))
+
+    from check_core_labels import planned_label_specs, planned_labels  # type: ignore
+    from project_overlay import load_overlay, overlay_labels  # type: ignore
+
+    try:
+        overlay = load_overlay(ROOT)
+    except ValueError as exc:
+        errors.append(f"invalid project.json: {exc}")
+        overlay = {"loaded": False, "roster": []}
+
+    expected_script_labels = set(schema_labels) | {item["name"] for item in overlay_labels(overlay)}
+    script_labels = planned_labels(ROOT)
+    if expected_script_labels != set(script_labels):
+        diff1 = sorted(expected_script_labels - set(script_labels))
+        diff2 = sorted(set(script_labels) - expected_script_labels)
+        errors.append(f"label drift (schema/bus.json + project.json) vs create-labels.sh: +{diff1} -{diff2}")
+
+    # 2a. Compare planned_labels descriptions vs schema/bus.json.
+    schema_descriptions = {
+        entry["name"]: entry["description"]
+        for group in schema["label_groups"].values()
+        for entry in group["values"]
+    }
+    script_specs = planned_label_specs(ROOT)
+    description_diffs = label_description_diffs(schema_descriptions, script_specs)
+    if description_diffs:
+        errors.append(
+            "label description drift schema/bus.json vs create-labels.sh: " + "; ".join(description_diffs)
+        )
+
+    # 3. The 21 markers of schema/bus.json appear in BUS.md (the only full human
+    # marker table) and in docs/KNOWLEDGE-BASE.md (the dictionary-composition pointer
+    # line — machine-checked without duplicating semantics; the pointer itself is
+    # guarded by the dedup guard below).
+    markers = schema.get("markers", [])
+    if len(markers) != 21:
+        errors.append(f"schema/bus.json must hold 21 bus markers; now {len(markers)}")
+    bus_md = (ROOT / "BUS.md").read_text(encoding="utf-8")
+    kb_md = (ROOT / "docs" / "KNOWLEDGE-BASE.md").read_text(encoding="utf-8")
+    for m in markers:
+        prefix = m["prefix"]
+        if prefix not in bus_md:
+            errors.append(f"marker '{prefix}' of schema/bus.json is absent from BUS.md")
+        elif f"{prefix} #N" not in bus_md:
+            errors.append(
+                f"the first-line template '{prefix} #N' is absent from the BUS.md marker table "
+                "(the table is the only carrier of first-line templates)"
+            )
+        if prefix not in kb_md:
+            errors.append(f"marker '{prefix}' of schema/bus.json is absent from docs/KNOWLEDGE-BASE.md")
+    # Anti-return dedup of the dictionary: the full marker table must not come back
+    # into KNOWLEDGE-BASE (single source: BUS.md + schema/bus.json; KNOWLEDGE-BASE
+    # keeps only the pointer).
+    kb_legacy_markers = (
+        "| Marker | Who publishes |",
+        "full marker table",
+    )
+    for needle in kb_legacy_markers:
+        if needle in kb_md:
+            errors.append(
+                f"dedup guard: the full marker table returned into docs/KNOWLEDGE-BASE.md "
+                f"(return marker: {needle}) — the dictionary lives in BUS.md + schema/bus.json"
+            )
+            break
+
+    # 4. Roles agents/* and skills skills/*; mirrors .claude/.agents are compared only
+    # when they exist (the sterile core ships none; roll-out per overlay at adoption)
+    for role, rcfg in schema.get("subagent_roles", {}).items():
+        p = ROOT / rcfg["prompt"]
+        if not p.is_file():
+            errors.append(f"role card not found {role}: {rcfg['prompt']}")
+        for sk in rcfg.get("default_skills", []):
+            sp = ROOT / "skills" / sk / "SKILL.md"
+            if not sp.is_file():
+                errors.append(f"default skill '{sk}' of role {role} not found: skills/{sk}/SKILL.md")
+
+    if (ROOT / ".claude").is_dir() or (ROOT / ".agents").is_dir():
+        sync_res = run([sys.executable, str(ROOT / "scripts" / "install-skills"), "--check"], check=False)
+        if sync_res.returncode != 0:
+            errors.append(f"native CLI folder drift (.claude/.agents): {sync_res.stderr.strip() or sync_res.stdout.strip()}")
+
+    # 4a. Dedup guard: single sources of Fast-Track and REVIEWER_KICK + pointers.
+    errors.extend(check_dedup_guard(ROOT))
+
+    # 5. No issue autoclose keywords in live templates, rules, roles, and skills
+    task_form = ROOT / ".github" / "ISSUE_TEMPLATE" / "task.yml"
+    if not task_form.is_file() and (git_top / ".github" / "ISSUE_TEMPLATE" / "task.yml").is_file():
+        task_form = git_top / ".github" / "ISSUE_TEMPLATE" / "task.yml"
+
+    guarded_paths = [
+        task_form,
+        ROOT / "docs" / "AGENT-RULES.md",
+        ROOT / "docs" / "COORDINATOR-RULES.md",
+        ROOT / "docs" / "harness" / "PROJECTS-BLUEPRINT.md",
+        # Working delivery samples are guarded against autoclose words too.
+        ROOT / "docs" / "EXAMPLES.md",
+        # ADOPTION.md — the adoption checklist heir.
+        ROOT / "docs" / "ADOPTION.md",
+        ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md",
+        *sorted((ROOT / "agents").glob("*.md")),
+        *sorted((ROOT / "skills").rglob("*.md")),
+    ]
+    for gp in guarded_paths:
+        if gp.is_file() and CLOSING_RE.search(gp.read_text(encoding="utf-8")):
+            try:
+                rel_gp = gp.relative_to(ROOT)
+            except ValueError:
+                rel_gp = gp.relative_to(git_top)
+            errors.append(f"autoclose keyword found (Closes/Fixes/Resolves #) in {rel_gp}")
+
+    # 6. Purity & Portability Gate (regression.py): links, forms, undeclared labels, sterility.
+    # No silent fallbacks: a failed gate is a failure; a skipped part (no PyYAML for
+    # the YAML forms) is an explicit warning.
+    try:
+        from regression import default_expected_labels, inventory  # type: ignore
+
+        inv = inventory(ROOT, default_expected_labels(ROOT))
+    except Exception as exc:  # the gate must fail loudly, never degrade silently
+        errors.append(f"Purity & Portability Gate did not run: {exc!r}")
+    else:
+        if inv["broken_links"]:
+            errors.append(f"broken local links ({len(inv['broken_links'])}): {inv['broken_links'][:3]}")
+        if inv["form_errors"]:
+            errors.append(f"issue YAML form errors: {inv['form_errors']}")
+        if inv.get("forms_skipped"):
+            warnings.append(f"Purity gate: YAML form check skipped — {inv['forms_skipped'][0]}")
+        if inv["purity_violations"]:
+            sample = [f"{v['file']}:{v['line']}[{v['token']}]" for v in inv["purity_violations"][:5]]
+            errors.append(f"banned names in the live canon ({len(inv['purity_violations'])}): {', '.join(sample)}")
+        if inv["missing_labels"]:
+            errors.append(f"undeclared prefixed labels outside schema/bus.json and project.json: {sorted(inv['missing_labels'].keys())}")
+        if inv["mirror_errors"]:
+            errors.append(f"mirror drift (.claude/.agents): {inv['mirror_errors'][:3]}")
+
+    return errors, warnings
+
+
+AGENT_NAME_RE = re.compile(r"^agent[-/]\w")
+
+
+def load_overlay_safe() -> dict:
+    try:
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        from project_overlay import load_overlay  # type: ignore
+
+        return load_overlay(ROOT)
+    except Exception:
+        return {}
+
+
+def owner_identities() -> tuple[set[str], set[str]]:
+    """Owner emails/names live in the project overlay (owner_identities /
+    owner_names), never in this code: the public core ships placeholders, an
+    adopter puts the real ones into their private overlay."""
+    overlay = load_overlay_safe()
+    emails = {str(e).strip().lower() for e in (overlay.get("owner_identities") or []) if str(e).strip()}
+    names = {str(n).strip() for n in (overlay.get("owner_names") or []) if str(n).strip()}
+    return emails, names
+
+
+AGENTS_DIR = "agents/"
+AGENTS_AUTHORS = ("agent-coordinator",)
+
+
+def check_agent_identity(base_commit: str, cwd: Path = ROOT) -> tuple[list[str], list[str]]:
+    """Identity gates (incident #172 + owner rule 07.12).
+
+    1) Commits after base_commit are signed by an agent identity (user.name
+       agent-<role>). Owner identity (canonical emails / owner name) — error;
+       other non-agent names — warning.
+    2) Changes inside agents/ are made by the coordinator and the owner only:
+       an agents/ commit by any other author — error; external agents file
+       proposals (issues).
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    owner_emails, owner_names = owner_identities()
+    log = run(
+        ["git", "log", f"{base_commit}..HEAD", "--format=%H%x00%an%x00%ae"],
+        check=False, cwd=cwd,
+    )
+    agents_changed = {
+        line.strip()
+        for line in run(["git", "diff", "--name-only", f"{base_commit}..HEAD"], check=False, cwd=cwd).stdout.splitlines()
+        if line.strip().startswith(AGENTS_DIR)
+    }
+    for line in log.stdout.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\x00")
+        if len(parts) != 3:
+            continue
+        sha, name, email = parts[0], parts[1], parts[2]
+        is_owner = email.lower() in owner_emails or name in owner_names
+        if agents_changed and not (name in AGENTS_AUTHORS or is_owner):
+            errors.append(
+                f"commit {sha[:7]} touches agents/ under '{name} <{email}>': "
+                "changes to agents/ are made by the coordinator and the owner only; "
+                "external agents file proposals (issues)"
+            )
+            continue
+        if AGENT_NAME_RE.match(name):
+            continue
+        if is_owner:
+            errors.append(
+                f"commit {sha[:7]} is signed with the owner identity ({name} <{email}>): "
+                "set the session agent identity — git config user.name agent-executor "
+                "(or agent-reviewer / agent-coordinator) and an agent email, "
+                "then fix the author (git commit --amend --reset-author)"
+            )
+        else:
+            warnings.append(
+                f"commit {sha[:7]} under non-agent name '{name}' <{email}> — "
+                "use an agent identity (git config user.name agent-executor)"
+            )
+    return errors, warnings
+
+
+def check_memory_layer() -> tuple[str, list[str]]:
+    """Memory: code 3 is "off" only when memory is explicitly optional."""
+    try:
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        from project_overlay import load_overlay  # type: ignore
+        overlay = load_overlay(ROOT)
+        required = bool(overlay.get("memory_required", False))
+    except Exception as exc:
+        return "FAIL", [f"project.json memory policy: {exc}"]
+
+    res = run([sys.executable, str(ROOT / "scripts" / "memory-lint")], check=False)
+    if res.returncode == 0:
+        return "ok", []
+    if res.returncode == 3 and not required:
+        return "off (optional; root not configured)", []
+    details = [line.strip() for line in (res.stderr.strip() or res.stdout.strip()).splitlines() if line.strip()]
+    if not details:
+        details = [f"exit {res.returncode}"]
+    if res.returncode == 3:
+        details.insert(0, "memory_required=true but MEMORY_ROOT is not configured (code 3 is forbidden)")
+    return "FAIL", [f"memory-lint: {d}" for d in details[:10]]
+
+
+def run_project_regress() -> tuple[str, list[str], list[str]]:
+    """Run the full machine-readable regress list from project.json."""
+    try:
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        from project_overlay import load_overlay  # type: ignore
+        commands = load_overlay(ROOT).get("regress", [])
+    except Exception as exc:
+        return "FAIL", [f"failed to read regress from project.json: {exc}"], []
+    if not commands:
+        return "FAIL", ["project.json: the regress field is empty; no canonical check list"], []
+
+    failures: list[str] = []
+    warnings: list[str] = []
+    env = os.environ.copy()
+    env["PATH"] = f"{Path(sys.executable).parent}:{env.get('PATH', '')}"
+    for command in commands:
+        try:
+            result = subprocess.run(command, shell=True, cwd=ROOT, text=True,
+                                    capture_output=True, timeout=900, env=env)
+        except subprocess.TimeoutExpired:
+            failures.append(f"regress timeout (900s): {command}")
+            continue
+        output = f"{result.stdout}{result.stderr}"
+        if "Issue forms: SKIPPED" in output:
+            warnings.append(f"PyYAML missing: forms check skipped by {command}; install tests/requirements.txt")
+        if result.returncode != 0:
+            failures.append(f"regress exit={result.returncode}: {command}: {output[-1200:]}")
+    return (f"{len(commands)} commands passed" if not failures else "FAIL"), failures, warnings
+
+
+def _positive_issue_number(text: str) -> int:
+    try:
+        number = int(text.removeprefix("#"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected an issue number for a documented override")
+    if number <= 0:
+        raise argparse.ArgumentTypeError("the issue number must be positive")
+    return number
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--install-hooks", action="store_true", help="Set git config core.hooksPath and +x rights")
+    parser.add_argument("--ci-main", action="store_true", help="Allow running on the main branch (for GitHub Actions CI)")
+    parser.add_argument("--quick", action="store_true", help="Fast run without the long wait-signal sleep tests")
+    parser.add_argument("--skip-tests", action="store_true", help="Hygiene/schema/scripts only, no unittest (the purity gate still runs)")
+    parser.add_argument("--skip-purity", action="store_true", help="Skip the purity gate explicitly (the receipt prints PURITY: SKIPPED (explicit), never purity=ok)")
+    parser.add_argument("--allow", default="", help="Allowed path prefixes, comma-separated (radius control)")
+    parser.add_argument("--base", default="origin/main", help="Base branch for merge-base and radius checks")
+    parser.add_argument("--allow-unverified-base", type=_positive_issue_number, metavar="ISSUE",
+                        help="Explicit coordinator exception when the base is unavailable; an issue # is mandatory and must hold the override record")
+    parser.add_argument("--regress", action="store_true",
+                        help="Run the project.json regress commands and include them in the receipt")
+    parser.add_argument("--strict-board", action="store_true", help="A branch without an issue link is a failure instead of a warning")
+    parser.add_argument("--trivial", action="store_true", help="Explicit bypass of the branch-issue check, marked in the output")
+    args = parser.parse_args(argv)
+
+    if args.install_hooks:
+        hooks_rel = install_hooks()
+        print(f"preflight: .githooks/pre-push activated (core.hooksPath={hooks_rel})")
+        raw_argv = sys.argv[1:] if argv is None else argv
+        if raw_argv == ["--install-hooks"]:
+            return 0
+
+    failures: list[str] = []
+    git_top = detect_git_toplevel()
+
+    # 1. Current branch check. A repo without a single commit has no HEAD:
+    # preflight does not apply — refuse clearly instead of a CalledProcessError.
+    head_check = run(["git", "rev-parse", "--verify", "HEAD"], check=False)
+    if head_check.returncode != 0:
+        print(
+            "preflight: FAIL — repository without commits (no HEAD): "
+            "preflight does not apply. Make the first commit and retry.",
+            file=sys.stderr,
+        )
+        return 1
+    branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
+    head_sha = run(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
+    if branch == "main" and not args.ci_main:
+        failures.append("working directly on main is forbidden (switch to a delivery branch)")
+
+    # 2. Branch base relative to origin/main (when the ref exists)
+    warnings: list[str] = []
+    merge_base = "n/a"
+    base_sha = ""
+    base_check = run(["git", "rev-parse", "--verify", args.base], check=False)
+    if base_check.returncode == 0:
+        base_sha = base_check.stdout.strip()
+        mb = run(["git", "merge-base", "HEAD", base_sha], check=False)
+        if mb.returncode == 0:
+            merge_base = mb.stdout.strip()[:7]
+    if merge_base == "n/a":
+        # Orphan history (release branches with an independent root, e.g. canon-clean):
+        # there is no common ancestor with origin/main. Fall back to the branch root —
+        # identity and radius then cover every commit of this branch.
+        roots = run(["git", "rev-list", "--max-parents=0", "HEAD"], check=False).stdout.splitlines()
+        if roots:
+            merge_base = roots[-1].strip()[:7]
+            warnings.append(
+                "orphan history: no common ancestor with "
+                f"{args.base}; identity/radius checked against the branch root {merge_base}"
+            )
+
+    base_override = "none"
+    if merge_base == "n/a":
+        if args.allow_unverified_base is None:
+            failures.append("base unavailable: identity/radius unchecked (no merge-base); "
+                            "update origin/main or request an explicit --allow-unverified-base ISSUE")
+        else:
+            base_override = f"issue-{args.allow_unverified_base}"
+            warnings.append(
+                f"PREFLIGHT BASE OVERRIDE: issue #{args.allow_unverified_base}; "
+                "the coordinator must record this exception in the issue before acceptance"
+            )
+    # 2.2 Agent git-identity gate: checked only from a real merge-base.
+    # No env overrides of the base; an unavailable base blocks the whole run unless
+    # the coordinator passes an explicit issue via --allow-unverified-base.
+    identity_errors: list[str] = []
+    identity_warnings: list[str] = []
+    if merge_base != "n/a":
+        identity_errors, identity_warnings = check_agent_identity(merge_base, cwd=git_top)
+    elif args.allow_unverified_base is None:
+        identity_errors.append("identity gate not run: merge-base unavailable")
+    failures.extend(identity_errors)
+    warnings.extend(identity_warnings)
+
+    # 2.5 board-link: branch/commits vs an open issue
+    if str(ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(ROOT / "scripts"))
+    import board_link  # type: ignore
+
+    # 2.4 Prefix gate: the branch must start with a project.json branch_prefixes
+    # prefix (main and detached HEAD are outside this gate).
+    prefix_failure = board_link.branch_prefix_gate(branch, board_link.allowed_branch_prefixes())
+    if prefix_failure:
+        failures.append(prefix_failure)
+
+    bl_scope = base_check.returncode == 0 and merge_base != "n/a"
+    bl_subjects: list[str] = []
+    bl_files: list[str] = []
+    bl_added = 0
+    if bl_scope:
+        bl_subjects = [
+            line for line in run(
+                ["git", "log", f"{merge_base}..HEAD", "--format=%s", f"--max-count={board_link.MAX_SUBJECTS}"],
+                check=False,
+            ).stdout.splitlines() if line.strip()
+        ]
+        bl_files_set: set[str] = set()
+        diff_parts: list[str] = []
+        for name_args, diff_args in (
+            (["git", "diff", "--name-only", f"{base_sha}...HEAD"], ["git", "diff", f"{base_sha}...HEAD"]),
+            (["git", "diff", "--name-only", "HEAD"], ["git", "diff", "HEAD"]),
+        ):
+            name_res = run(name_args, check=False)
+            bl_files_set.update(line.strip() for line in name_res.stdout.splitlines() if line.strip())
+            diff_parts.append(run(diff_args, check=False).stdout)
+        bl_files = sorted(bl_files_set)
+        bl_added = board_link.count_added_nonblank("".join(diff_parts))
+
+    def _gh_lookup(ref: int) -> dict:
+        repo = board_link.soft_run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
+        if repo.returncode != 0:
+            return {"error": repo.stderr.strip() or "gh unavailable"}
+        api = board_link.soft_run(["gh", "api", f"repos/{repo.stdout.strip()}/issues/{ref}", "--jq", board_link.ISSUE_JQ])
+        if api.returncode != 0:
+            return {"error": (api.stderr.strip().splitlines() or ["gh api failed"])[0]}
+        try:
+            return json.loads(api.stdout)
+        except ValueError:
+            return {"error": "unexpected gh api response"}
+
+    gate_warnings, gate_failures = board_link.preflight_gate(
+        branch, bl_subjects, bl_files, bl_added,
+        scope_known=bl_scope,
+        strict=args.strict_board,
+        allow_trivial=args.trivial,
+        gh_lookup=(_gh_lookup if bl_scope else None),
+    )
+    warnings.extend(gate_warnings)
+    failures.extend(gate_failures)
+
+    # 3. Whitespace and conflict markers
+    for diff_cmd in (["git", "diff", "--check"], ["git", "diff", "--cached", "--check"]):
+        res = run(diff_cmd, check=False)
+        if res.returncode != 0:
+            failures.append(f"{' '.join(diff_cmd)}: {res.stdout.strip() or res.stderr.strip()}")
+
+    # 4. bash -n of all shell scripts
+    shell_scripts = [
+        ROOT / "scripts" / "wait-signal",
+        ROOT / "scripts" / "create-labels.sh",
+        ROOT / "scripts" / "project-apply.sh",
+        ROOT / ".githooks" / "pre-push",
+    ]
+    for sh_file in shell_scripts:
+        if sh_file.is_file():
+            res = run(["bash", "-n", str(sh_file)], check=False)
+            if res.returncode != 0:
+                failures.append(f"bash -n {sh_file.relative_to(ROOT)}: {res.stderr.strip()}")
+
+    # 5. Radius control (--allow; supports both the repo root and a workflow/ subdir).
+    # The radius gate is mandatory even without origin/main: with an unavailable base
+    # the working tree and index are checked (git diff HEAD), never silently skipped.
+    if args.allow.strip():
+        raw_allowed = [p.strip() for p in args.allow.split(",") if p.strip()]
+        allowed = list(raw_allowed)
+        if ROOT != git_top:
+            try:
+                canon_rel = ROOT.relative_to(git_top).as_posix()
+                for pref in raw_allowed:
+                    if not pref.startswith(canon_rel + "/") and pref != canon_rel:
+                        allowed.append(f"{canon_rel}/{pref}")
+            except ValueError:
+                pass
+        if base_check.returncode == 0 and merge_base != "n/a":
+            changed_committed = run(
+                ["git", "diff", "--name-only", f"{args.base}...HEAD"], check=False, cwd=git_top
+            ).stdout.splitlines()
+        else:
+            # Base unavailable: committed changes still hit the radius gate — diff HEAD
+            # against the empty tree (every file added by branch commits). Without HEAD
+            # (an empty repo) — graceful.
+            head_check = run(["git", "rev-parse", "--verify", "HEAD"], check=False, cwd=git_top)
+            if head_check.returncode == 0:
+                empty_tree = run(["git", "hash-object", "-t", "tree", "/dev/null"], check=False, cwd=git_top)
+                if empty_tree.returncode == 0:
+                    changed_committed = run(
+                        ["git", "diff", "--name-only", empty_tree.stdout.strip(), "HEAD"],
+                        check=False, cwd=git_top,
+                    ).stdout.splitlines()
+                else:
+                    changed_committed = []
+            else:
+                changed_committed = []
+        changed_worktree = run(["git", "diff", "--name-only", "HEAD"], check=False, cwd=git_top).stdout.splitlines()
+        all_changed = sorted({c.strip() for c in (changed_committed + changed_worktree) if c.strip()})
+        outside = [
+            f for f in all_changed
+            if not any(f == pref or f.startswith(pref.rstrip("/") + "/") for pref in allowed)
+        ]
+        if outside:
+            failures.append(f"outside the allowed radius ({args.allow}): {', '.join(outside)}")
+
+    # 6. Bus schema, Purity & Portability Gate, links, templates, limits.
+    # The purity gate ALWAYS runs, including --skip-tests; it can be skipped only
+    # explicitly via --skip-purity, with an honest receipt.
+    if args.skip_purity:
+        purity_status = "SKIPPED (explicit)"
+        print("PURITY: SKIPPED (explicit) — the purity gate did not run (--skip-purity)", file=sys.stderr)
+    else:
+        canon_errors, canon_warnings = check_schema_and_canon()
+        failures.extend(canon_errors)
+        warnings.extend(canon_warnings)
+        if any("YAML form check skipped" in w for w in canon_warnings):
+            purity_status = "ok (forms: skipped — pip install -r tests/requirements.txt)"
+        else:
+            purity_status = "ok"
+
+    # 6b. Memory layer: MEMORY_ROOT hygiene when configured; otherwise memory=off.
+    memory_status, memory_errors = check_memory_layer()
+    failures.extend(memory_errors)
+
+    try:
+        import yaml  # noqa: F401
+    except ModuleNotFoundError:
+        warnings.append(
+            "DEPENDENCY WARNING: PyYAML missing; the issue-forms check is skipped "
+            "explicitly (install tests/requirements.txt to enable it)"
+        )
+
+    regress_status = "not-run"
+    if args.regress:
+        regress_status, regress_failures, regress_warnings = run_project_regress()
+        failures.extend(regress_failures)
+        warnings.extend(regress_warnings)
+
+    # 7. Unit tests
+    tests_summary = "skipped"
+    if not args.skip_tests and not failures:
+        env = os.environ.copy()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        pattern = "test_collegium*.py" if args.quick else "test_*.py"
+        if args.quick:
+            t_cmds = [
+                [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_documentation.py"],
+                [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_collegium*.py"],
+            ]
+        else:
+            t_cmds = [[sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", pattern]]
+
+        total_ran = 0
+        for tc in t_cmds:
+            tres = run(tc, check=False, env=env)
+            m = re.search(r"Ran (\d+) tests?", tres.stderr)
+            if m:
+                total_ran += int(m.group(1))
+            if tres.returncode != 0:
+                failures.append(f"unittest ({tc[-1]}) failed:\n{tres.stderr[-1200:]}")
+                break
+        else:
+            mode_tag = "quick" if args.quick else "full"
+            tests_summary = f"{total_ran} passed ({mode_tag})"
+
+    for warning in warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
+
+    if failures:
+        print("PREFLIGHT FAILED:", file=sys.stderr)
+        for item in failures:
+            print(f"  - {item}", file=sys.stderr)
+        return 1
+
+    print(
+        f"PREFLIGHT OK | branch={branch} | head={head_sha} | merge_base={merge_base} "
+        f"| base_override={base_override} | canon={canon_fingerprint()} | schema=46_labels+21_markers "
+        f"| purity={purity_status} | memory={memory_status} | regress={regress_status} | tests={tests_summary}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

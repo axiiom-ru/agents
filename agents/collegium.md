@@ -7,3 +7,6 @@
 - No one approves their own commit. Ever.
 - Fast-Track (size:S): one wave, one non-author review. Size:M/L: full protocol.
 - Spat between contexts → coordinator decides. Owner word → final.
+
+---
+Version 0.1.0 · 2026-12-07

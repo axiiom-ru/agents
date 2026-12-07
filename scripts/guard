@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""guard — repository lock by the owner's word.
+
+The repository is LOCKED by default: no pushes, no writes, until the owner
+personally allows them. The lock is released ONLY by the owner, on their machine:
+
+    python3 scripts/guard --unlock "owner phrase"   # release the lock (owner only)
+    python3 scripts/guard --lock                        # lock it back
+    python3 scripts/guard --status                      # lock state
+
+
+Mechanics: a .guard-unlock file (outside git, gitignored) holding the owner
+phrase and a date; the window = today/yesterday UTC. The pre-push hook refuses
+ANY push while locked — locally, before the network, like the ban on direct
+pushes to main.
+
+
+Honest boundary: a technically capable session can bypass a local lock
+(--no-verify, deleting the file). This is a discipline gate, not cryptography;
+a server-side ruleset was unavailable on a private repo without a paid plan
+(403, verified in the field). Lock violation = an incident.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+UNLOCK_FILE = Path(os.environ.get("GUARD_UNLOCK_FILE", str(ROOT / ".guard-unlock")))
+
+
+def _read_unlock() -> str | None:
+    if not UNLOCK_FILE.is_file():
+        return None
+    text = UNLOCK_FILE.read_text(encoding="utf-8").strip()
+    return text or None
+
+
+def _is_unlock_valid(record: str) -> bool:
+    """The lock is open if the owner phrase was recorded today or yesterday (UTC date in the record)."""
+    try:
+        first_line = record.splitlines()[0].strip()
+        date_part = first_line.split("|", 1)[0].strip()
+        day = datetime.strptime(date_part, "%Y-%m-%d").date()
+    except (ValueError, IndexError):
+        return False
+    today = datetime.now(timezone.utc).date()
+    delta = (today - day).days
+    return 0 <= delta <= 1
+
+
+def status() -> int:
+    record = _read_unlock()
+    if record is None:
+        print("🔒 LOCKED: writes and pushes are forbidden.")
+        print("   Owner releases it: python3 scripts/guard --unlock \"<phrase>\"")
+        return 1
+    if _is_unlock_valid(record):
+        print(f"🔓 LOCK OPEN (record: {record.splitlines()[0]})")
+        print("   Lock it back after the task: python3 scripts/guard --lock")
+        return 0
+    print("🔒 LOCKED: unlock record expired — the repository is locked.")
+    return 1
+
+
+def unlock(phrase: str) -> int:
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    UNLOCK_FILE.write_text(f"{today} | {phrase}\n", encoding="utf-8")
+    print(f"🔓 Lock released by the owner ({today}). Run --lock after the task.")
+    return 0
+
+
+def lock() -> int:
+    UNLOCK_FILE.unlink(missing_ok=True)
+    print("🔒 Locked: writes and pushes forbidden until the owner speaks.")
+    return 0
+
+
+def is_open_for_hooks() -> bool:
+    """Fast check for the pre-push hook (exit 0 = push allowed)."""
+    record = _read_unlock()
+    return record is not None and _is_unlock_valid(record)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Repository lock by the owner's word")
+    ap.add_argument("--unlock", metavar="PHRASE", help="release the lock (owner only)")
+    ap.add_argument("--lock", action="store_true", help="set the lock")
+    ap.add_argument("--status", action="store_true", help="show the state")
+    ap.add_argument("--is-open", action="store_true", help="for the hook: exit 0 if push is allowed")
+    args = ap.parse_args(argv)
+    if args.unlock is not None:
+        if not args.unlock.strip():
+            print("⛔ An empty phrase never releases the lock: --unlock \"<non-empty phrase>\"")
+            return 2
+        return unlock(args.unlock)
+    if args.lock:
+        return lock()
+    if args.is_open:
+        return 0 if is_open_for_hooks() else 1
+    return status()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

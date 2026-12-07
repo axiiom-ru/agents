@@ -1,0 +1,494 @@
+{
+  "schema_version": "2.1.0",
+  "updated_at": "2026-11-11",
+  "description": "Single machine-readable source of truth: 46 core labels (+ an extendable project roster to:<id>), 21 bus markers, the S/M/L tier matrix, and the collegium subagent roles (ADR-0002, ADR-0003).",
+  "label_groups": {
+    "status": {
+      "cardinality": "exactly_one_when_open",
+      "values": [
+        {
+          "name": "status:inbox",
+          "color": "C5DEF5",
+          "description": "Created, not processed by the coordinator"
+        },
+        {
+          "name": "status:ready",
+          "color": "0E8A16",
+          "description": "Brief complete; takeable"
+        },
+        {
+          "name": "status:in-progress",
+          "color": "FBCA04",
+          "description": "Executor is working"
+        },
+        {
+          "name": "status:blocked",
+          "color": "D93F0B",
+          "description": "Waiting on a dependency or a question answer"
+        },
+        {
+          "name": "status:review",
+          "color": "6F42C1",
+          "description": "Delivery submitted; under review or acceptance"
+        },
+        {
+          "name": "status:done",
+          "color": "1D76DB",
+          "description": "Accepted (coordinator after acceptance)"
+        },
+        {
+          "name": "status:rejected",
+          "color": "B60205",
+          "description": "Returned for rework (counter N/2)"
+        }
+      ]
+    },
+    "phase": {
+      "cardinality": "at_most_one_for_M_L",
+      "values": [
+        {
+          "name": "phase:audit",
+          "color": "BFE5BF",
+          "description": "ARCA phase: radius audit"
+        },
+        {
+          "name": "phase:research",
+          "color": "BFD4F2",
+          "description": "ARCA phase: solution options"
+        },
+        {
+          "name": "phase:conclusion",
+          "color": "F9D0C4",
+          "description": "ARCA phase: decision, waits for the coordinator gate"
+        },
+        {
+          "name": "phase:action",
+          "color": "E11D21",
+          "description": "ARCA phase: gate open, files may change"
+        },
+        {
+          "name": "phase:verify",
+          "color": "5319E7",
+          "description": "ARCA phase: delivery submitted, review in progress"
+        }
+      ]
+    },
+    "agent": {
+      "cardinality": "exactly_one",
+      "values": [
+        {
+          "name": "agent:coordinator",
+          "color": "7057FF",
+          "description": "Task function: coordinator"
+        },
+        {
+          "name": "agent:researcher",
+          "color": "7057FF",
+          "description": "Task function: researcher"
+        },
+        {
+          "name": "agent:architect",
+          "color": "7057FF",
+          "description": "Task function: architect"
+        },
+        {
+          "name": "agent:coder",
+          "color": "7057FF",
+          "description": "Task function: coder"
+        },
+        {
+          "name": "agent:reviewer",
+          "color": "7057FF",
+          "description": "Task function: reviewer"
+        },
+        {
+          "name": "agent:qa",
+          "color": "7057FF",
+          "description": "Task function: qa"
+        },
+        {
+          "name": "agent:devops",
+          "color": "7057FF",
+          "description": "Task function: devops"
+        }
+      ]
+    },
+    "to": {
+      "cardinality": "exactly_one_when_open_none_when_closed",
+      "roster_pattern": "^to:[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$",
+      "values": [
+        {
+          "name": "to:owner",
+          "color": "1F6FEB",
+          "description": "Current addressee: owner"
+        },
+        {
+          "name": "to:coordinator",
+          "color": "1F6FEB",
+          "description": "Current addressee: coordinator"
+        },
+        {
+          "name": "to:pool",
+          "color": "1F6FEB",
+          "description": "Current addressee: shared pool of free executors, waiting for claim"
+        }
+      ]
+    },
+    "type": {
+      "cardinality": "exactly_one",
+      "values": [
+        {
+          "name": "type:feature",
+          "color": "A2EEEF",
+          "description": "New functionality"
+        },
+        {
+          "name": "type:bugfix",
+          "color": "D73A4A",
+          "description": "Fix"
+        },
+        {
+          "name": "type:research",
+          "color": "0075CA",
+          "description": "Research without a code delivery"
+        },
+        {
+          "name": "type:decision",
+          "color": "8A6D3B",
+          "description": "Decision, recorded as an ADR"
+        },
+        {
+          "name": "type:test",
+          "color": "F9A825",
+          "description": "Testing / level verification"
+        },
+        {
+          "name": "type:docs",
+          "color": "0B6E99",
+          "description": "Documentation"
+        },
+        {
+          "name": "type:infra",
+          "color": "434343",
+          "description": "Infrastructure, CI, process files"
+        },
+        {
+          "name": "type:debt",
+          "color": "795548",
+          "description": "Clearing a recorded debt"
+        },
+        {
+          "name": "type:question",
+          "color": "D876E3",
+          "description": "Blocking or clarifying question on a task"
+        }
+      ]
+    },
+    "size": {
+      "cardinality": "exactly_one_for_tasks",
+      "values": [
+        {
+          "name": "size:S",
+          "color": "C2E0C6",
+          "description": "1-2 files, no interface change, one-pass Fast-Track duet"
+        },
+        {
+          "name": "size:M",
+          "color": "FEF2C0",
+          "description": "One module; collegium of 4 subs + wave 2 with a role swap"
+        },
+        {
+          "name": "size:L",
+          "color": "F9C6C6",
+          "description": "Several modules or interfaces; ARCA + ADR + 2 waves with role swap"
+        }
+      ]
+    },
+    "priority": {
+      "cardinality": "exactly_one",
+      "values": [
+        {
+          "name": "priority:critical",
+          "color": "B60205",
+          "description": "Priority: critical"
+        },
+        {
+          "name": "priority:high",
+          "color": "D93F0B",
+          "description": "Priority: high"
+        },
+        {
+          "name": "priority:medium",
+          "color": "FBCA04",
+          "description": "Priority: medium"
+        },
+        {
+          "name": "priority:low",
+          "color": "0E8A16",
+          "description": "Priority: low"
+        }
+      ]
+    },
+    "env": {
+      "cardinality": "exactly_one_for_tasks",
+      "values": [
+        {
+          "name": "env:test",
+          "color": "7ED3B2",
+          "description": "Delivery ceiling: test level"
+        },
+        {
+          "name": "env:staging",
+          "color": "F5A623",
+          "description": "Delivery ceiling: staging level"
+        },
+        {
+          "name": "env:production",
+          "color": "E11D21",
+          "description": "Delivery ceiling: production level"
+        }
+      ]
+    },
+    "flags": {
+      "cardinality": "zero_or_more",
+      "values": [
+        {
+          "name": "external",
+          "color": "9E7BFF",
+          "description": "The owner starts the executor manually"
+        },
+        {
+          "name": "launch-ready",
+          "color": "00A6A6",
+          "description": "Launch pack published; waiting for the owner to start"
+        },
+        {
+          "name": "blocked-external",
+          "color": "8B5CF6",
+          "description": "Blocker — an external agent or a manual owner start"
+        },
+        {
+          "name": "needs-human",
+          "color": "FF7A00",
+          "description": "Needs an owner decision or acceptance"
+        },
+        {
+          "name": "has-pr",
+          "color": "2B6CB0",
+          "description": "A linked PR exists"
+        }
+      ]
+    }
+  },
+  "markers": [
+    {
+      "emoji": "🚀",
+      "token": "LAUNCH",
+      "prefix": "🚀 LAUNCH",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "🔄",
+      "token": "CONTINUE",
+      "prefix": "🔄 CONTINUE",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "🔥",
+      "token": "HOTFIX",
+      "prefix": "🔥 HOTFIX",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "👀",
+      "token": "READ",
+      "prefix": "👀 READ",
+      "publisher": "executor"
+    },
+    {
+      "emoji": "🎯",
+      "token": "CONCLUSION",
+      "prefix": "🎯 CONCLUSION",
+      "publisher": "executor"
+    },
+    {
+      "emoji": "✅",
+      "token": "GATE OPEN",
+      "prefix": "✅ GATE OPEN",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "❌",
+      "token": "GATE CLOSED",
+      "prefix": "❌ GATE CLOSED",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "🔁",
+      "token": "REJECTED",
+      "prefix": "🔁 REJECTED",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "🏁",
+      "token": "DONE",
+      "prefix": "🏁 DONE",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "📬",
+      "token": "DELIVERED",
+      "prefix": "📬 DELIVERED",
+      "publisher": "executor"
+    },
+    {
+      "emoji": "👤",
+      "token": "NEEDS-HUMAN",
+      "prefix": "👤 NEEDS-HUMAN",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "🔍",
+      "token": "QA",
+      "prefix": "🔍 QA",
+      "publisher": "qa"
+    },
+    {
+      "emoji": "🔎",
+      "token": "VERDICT",
+      "prefix": "🔎 VERDICT",
+      "publisher": "reviewer"
+    },
+    {
+      "emoji": "💓",
+      "token": "HEARTBEAT",
+      "prefix": "💓 HEARTBEAT",
+      "publisher": "executor"
+    },
+    {
+      "emoji": "📣",
+      "token": "PING",
+      "prefix": "📣 PING",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "✅",
+      "token": "CI",
+      "prefix": "✅ CI",
+      "publisher": "ci"
+    },
+    {
+      "emoji": "✋",
+      "token": "CLAIM",
+      "prefix": "✋ CLAIM",
+      "publisher": "executor"
+    },
+    {
+      "emoji": "⛔",
+      "token": "BLOCKED",
+      "prefix": "⛔ BLOCKED",
+      "publisher": "any"
+    },
+    {
+      "emoji": "❓",
+      "token": "QUESTION",
+      "prefix": "❓ QUESTION",
+      "publisher": "any"
+    },
+    {
+      "emoji": "♻️",
+      "token": "RECLAIMED",
+      "prefix": "♻️ RECLAIMED",
+      "publisher": "coordinator"
+    },
+    {
+      "emoji": "📌",
+      "token": "DECISION",
+      "prefix": "📌 DECISION",
+      "publisher": "coordinator_or_owner"
+    }
+  ],
+  "tiers": {
+    "size:S": {
+      "mode": "fast-track-duet",
+      "pre_action_gate_pause": false,
+      "subagents_required": [
+        "executor",
+        "reviewer"
+      ],
+      "waves": 1,
+      "role_swap": "paired_tasks_rotation",
+      "heartbeat_minutes": 10,
+      "stale_minutes": 15,
+      "lease_minutes": 30
+    },
+    "size:M": {
+      "mode": "collegium-4-plus-swap",
+      "pre_action_gate_pause": true,
+      "subagents_required": [
+        "auditor",
+        "researcher",
+        "executor",
+        "reviewer"
+      ],
+      "waves": 2,
+      "role_swap": "both_intra_task_and_paired_tasks",
+      "heartbeat_minutes": 30,
+      "stale_minutes": 60,
+      "lease_minutes": 120
+    },
+    "size:L": {
+      "mode": "collegium-4-adr-plus-swap",
+      "pre_action_gate_pause": true,
+      "adr_required": true,
+      "subagents_required": [
+        "auditor",
+        "researcher",
+        "executor",
+        "reviewer"
+      ],
+      "waves": 2,
+      "role_swap": "both_intra_task_and_paired_tasks",
+      "heartbeat_minutes": 1440,
+      "stale_minutes": 1440,
+      "lease_minutes": 2880
+    }
+  },
+  "subagent_roles": {
+    "auditor": {
+      "prompt": "agents/auditor.md",
+      "write_access": false,
+      "default_skills": [
+        "subagent-collegium"
+      ],
+      "deliverable": "AUDIT_PACK + Collegial Lens 1 (Radius & Invariants)"
+    },
+    "researcher": {
+      "prompt": "agents/researcher.md",
+      "write_access": false,
+      "default_skills": [
+        "subagent-collegium"
+      ],
+      "deliverable": "SPEC_PACK + Collegial Lens 2 (Spec & Pattern Fidelity)"
+    },
+    "executor": {
+      "prompt": "agents/executor.md",
+      "write_access": true,
+      "fresh_context_mandatory": true,
+      "default_skills": [
+        "clean-execution",
+        "bus-delivery"
+      ],
+      "deliverable": "Minimal verified diff + preflight receipt + Collegial Lens 4 (Fragility Map)"
+    },
+    "reviewer": {
+      "prompt": "agents/reviewer.md",
+      "write_access": false,
+      "default_skills": [
+        "adversarial-review",
+        "bus-delivery"
+      ],
+      "deliverable": "Pre-Flight REVIEWER_KICK + Collegial Lens 3 (Fresh Verification & Edge Cases)"
+    }
+  }
+}

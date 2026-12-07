@@ -11,6 +11,10 @@ knowledge directions, the first five minutes, hard rules, session hygiene.
 
 ## Canon map
 
+Law: any edit to a document bumps the Version in its footer — same commit.
+Real names (banned_names, owner identities) live in the private overlay's project.json — never in this public core.
+
+
 | Direction | File | Limit |
 |---|---|---|
 | Entry | `AGENTS.md` | ≤60 lines |
@@ -39,4 +43,4 @@ Not documentation: `scripts/` · `tests/` · `schema/bus.json` · `skills/` ·
 `project.json` (overlay: roster, memory, custodians, regress).
 
 ---
-Version 0.1.0 · 2026-12-07
+Version 0.1.2 · 2026-12-07

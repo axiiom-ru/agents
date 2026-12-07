@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# .githooks/pre-push — the repository guard.
+# 1) LOCK: any push is forbidden until the owner releases it (scripts/guard --unlock).
+# 2) Direct pushes to main are forbidden always.
+# Install: python3 scripts/preflight --install-hooks  (git config core.hooksPath .githooks)
+set -euo pipefail
+
+REMOTE_NAME="${1:-origin}"
+REMOTE_URL="${2:-}"
+
+if ! python3 "$(dirname "$0")/../scripts/guard" --is-open >/dev/null 2>&1; then
+  cat >&2 <<EOF
+🔒 REPO LOCK: pushes are forbidden — writes happen only on the owner's word.
+   Repository: ${REMOTE_URL:-$REMOTE_NAME}
+
+   The owner releases the lock:  python3 scripts/guard --unlock "<phrase>"
+   State:                   python3 scripts/guard --status
+   Lock violation is an incident (PROTOCOL: a case becomes a written rule).
+EOF
+  exit 1
+fi
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${remote_ref:-}" ] && continue
+  if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ]; then
+    cat >&2 <<EOF
+⛔ BLOCKED (.githooks/pre-push): a direct push to ${remote_ref#refs/heads/} is forbidden!
+   Repository: ${REMOTE_URL:-$REMOTE_NAME}
+   Local ref: $local_ref (${local_sha:0:7}) -> $remote_ref
+
+   Mandatory canon cycle:
+   1) A work branch from fresh origin/main (work/<issue>-<slug>)
+   2) python3 scripts/preflight
+   3) Push your branch -> PR -> independent non-author review -> a letter with the range
+EOF
+    exit 1
+  fi
+done
+
+exit 0

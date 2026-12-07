@@ -15,3 +15,6 @@ Subagents are strongest at review, research, verification — not at coding in t
 dark: the executor writes inside the parent flow, never solo in the void.
 Spawn: coordinator only, `scripts/spawn-pack`. Colleague protocol:
 [collegium.md](./collegium.md) §3 — single source of Fast-Track.
+
+---
+Version 0.1.0 · 2026-12-07

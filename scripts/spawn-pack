@@ -1,0 +1,760 @@
+#!/usr/bin/env python3
+"""spawn-pack — subagent start-pack generator, skill auto-selection, delegation enforcer.
+
+Mechanically enforces the owner rules:
+- every subagent gets an explicit role from agents/*.md and skills from skills/*/SKILL.md
+  (manual via --skills, automatic via --auto from labels/radius/brief);
+- on size:M and size:L a fresh wave-1 executor never starts without AUDIT_PACK,
+  SPEC_PACK and the pre-code reviewer kick (REVIEWER_KICK);
+- in wave 2 with a role swap (executor <-> reviewer) the cross-check contract is
+  embedded automatically: nobody approves their own wave-1 commit;
+- every pack ends with a context budget report (actual pack size by section, including
+  overhead — headers, separators, wave contract; soft limit 30 000, hard 45 000): past
+  the hard limit spawn-pack REFUSES to generate the pack (exit 2, "launch forbidden" —
+  a sub with such a pack loses the instructions in the context tail).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA_PATH = ROOT / "schema" / "bus.json"
+sys.path.insert(0, str(ROOT / "scripts"))
+from project_overlay import load_overlay  # noqa: E402
+
+UI_PATH_RE = re.compile(
+    r"(?:^|/)(?:frontend|client|web|ui|app|pages|views|components|widgets|styles|public)(?:/|$)"
+    r"|\.(?:tsx|jsx|vue|svelte|css|scss|sass|less|html)$",
+    re.I,
+)
+API_BE_PATH_RE = re.compile(
+    r"(?:^|/)(?:api|backend|server|routes|routers|controllers|handlers|endpoints|services|workers|jobs|cli|scripts|cmd|internal|pkg)(?:/|$)"
+    r"|\.(?:sh|graphql|proto)$|openapi|swagger",
+    re.I,
+)
+DATA_PATH_RE = re.compile(
+    r"(?:^|/)(?:schema|schemas|migrations|alembic|prisma|drizzle|db|database|models|entities|fixtures|seeds|storage)(?:/|$)"
+    r"|\.(?:sql)$",
+    re.I,
+)
+
+UI_TEXT_RE = re.compile(
+    r"\b(?:frontend|front-end|ui|ux|dom|css|layout|viewport|responsive|react|vue|svelte|nextjs|vite)\b",
+    re.I,
+)
+API_BE_TEXT_RE = re.compile(
+    r"\b(?:api|rest|graphql|endpoint|webhook|backend|back-end|auth|idor|cors|csrf|etag|rate[- ]limit|timeout|cli|daemon|worker)\b",
+    re.I,
+)
+DATA_TEXT_RE = re.compile(
+    r"\b(?:migration|schema|database|postgres|mysql|sqlite|redis|orm|prisma|alembic|serialization|save[- ]?file)\b",
+    re.I,
+)
+BUG_TEXT_RE = re.compile(
+    r"\b(?:bug|bugfix|crash|race|deadlock|regression|broken|exception|traceback|flaky)\b",
+    re.I,
+)
+REFACTOR_TEXT_RE = re.compile(
+    r"\b(?:refactor|cleanup|dedup|tech[- ]?debt|decompose)\b",
+    re.I,
+)
+
+# Sub pack context budget: the whole pack enters the sub system prompt.
+BUDGET_SOFT_CHARS = 30_000
+BUDGET_HARD_CHARS = 45_000
+
+
+def load_schema() -> dict:
+    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+def read_arg_or_file(inline: str | None, file_path: str | None, label: str) -> str:
+    if inline and inline.strip():
+        return inline.strip()
+    if file_path:
+        p = Path(file_path)
+        if not p.is_file():
+            raise ValueError(f"{label}: file not found: {file_path}")
+        return p.read_text(encoding="utf-8").strip()
+    return ""
+
+
+def available_skills(extra_roots: list[Path] | None = None) -> dict[str, Path]:
+    found: dict[str, Path] = {}
+    search_dirs = [ROOT / "skills"]
+    # Pick up local project stack skills from .claude/skills and .agents/skills
+    candidate_roots = [ROOT]
+    if ROOT.name == "workflow":
+        candidate_roots.append(ROOT.parent)
+    if extra_roots:
+        candidate_roots.extend(extra_roots)
+    for r in candidate_roots:
+        search_dirs.append(r / ".claude" / "skills")
+        search_dirs.append(r / ".agents" / "skills")
+    for sdir in search_dirs:
+        if not sdir.is_dir():
+            continue
+        for child in sorted(sdir.iterdir()):
+            skill_md = child / "SKILL.md"
+            if child.is_dir() and skill_md.is_file() and child.name not in found:
+                found[child.name] = skill_md
+    return found
+
+
+def strip_frontmatter(md: str) -> str:
+    if md.startswith("---\n"):
+        end = md.find("\n---\n", 4)
+        if end != -1:
+            return md[end + 5 :].strip()
+    return md.strip()
+
+
+def detect_repo_slug(explicit_repo: str) -> str:
+    if explicit_repo.strip():
+        return explicit_repo.strip()
+    res = subprocess.run(
+        ["git", "remote", "get-url", "origin"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    url = res.stdout.strip()
+    m = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", url)
+    if not m:
+        raise ValueError("cannot determine owner/repo from git remote origin; pass --repo owner/repo")
+    return m.group(1)
+
+
+def fetch_issue_metadata(repo: str, issue_num: int) -> tuple[list[str], str, str]:
+    res = subprocess.run(
+        ["gh", "api", f"repos/{repo}/issues/{issue_num}"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise ValueError(f"cannot read issue #{issue_num} via gh api ({res.stderr.strip()})")
+    payload = json.loads(res.stdout)
+    labels = [lbl["name"] for lbl in payload.get("labels", []) if isinstance(lbl, dict) and "name" in lbl]
+    title = str(payload.get("title") or "").strip()
+    body = str(payload.get("body") or "").strip()
+    return labels, title, body
+
+
+def auto_select_skills(
+    *,
+    role: str,
+    role_defaults: list[str],
+    available: dict[str, Path],
+    labels: list[str],
+    radius: str,
+    combined_text: str,
+    wave: int,
+) -> tuple[list[str], list[str]]:
+    selected: list[str] = []
+    reasons: list[str] = []
+
+    def add(skill: str, reason: str) -> None:
+        if skill in available and skill not in selected:
+            selected.append(skill)
+            reasons.append(f"`{skill}` ({reason})")
+
+    for d in role_defaults:
+        add(d, f"default skill of role {role}")
+
+    label_set = {x.strip() for x in labels if x.strip()}
+    radius_items = [r.strip() for r in radius.split(",") if r.strip()]
+
+    has_ui = any(UI_PATH_RE.search(p_) for p_ in radius_items) or bool(UI_TEXT_RE.search(combined_text))
+    has_api_be = any(API_BE_PATH_RE.search(p_) for p_ in radius_items) or bool(API_BE_TEXT_RE.search(combined_text))
+    has_data = any(DATA_PATH_RE.search(p_) for p_ in radius_items) or bool(DATA_TEXT_RE.search(combined_text))
+
+    # Core carries four process skills only. Domain skills (security audit,
+    # migration, deploy, design...) attach per project overlay at adoption.
+
+    # wave 2 / reviewer verification hardening
+    if wave == 2 or role == "reviewer":
+        add("adversarial-review", "review verification: traps, live runs, sha7 verdict")
+        add("edge-case-testing", "review hardening: boundary and stress scenarios")
+
+    # executor delivery
+    if role == "executor" or "bus" in combined_text.lower() or "deliver" in combined_text.lower():
+        add("bus-delivery", "claim, waiting, DELIVERED letter")
+
+    # schema/data changes go through the migration discipline
+    if has_data:
+        add("clean-execution", "radius discipline on schema/save-file changes")
+
+    # bug signals on any role
+    if "type:bugfix" in label_set or BUG_TEXT_RE.search(combined_text):
+        add("clean-execution", "type:bugfix or bug/crash signals: minimal exact diff")
+        add("adversarial-review", "verify the fix: regression and boundary tests")
+
+    # refactor/debt signals
+    if "type:debt" in label_set or REFACTOR_TEXT_RE.search(combined_text):
+        add("clean-execution", "type:debt or refactor signals: characterization first")
+
+    return selected, reasons
+
+
+def context_budget_block(
+    *,
+    role: str,
+    role_chars: int,
+    skill_sizes: list[tuple[str, int]],
+    brief_chars: int,
+    audit_chars: int,
+    spec_chars: int,
+    kick_chars: int,
+    overhead_chars: int = 0,
+    total_override: int | None = None,
+) -> str:
+    """Pack context budget report: what exactly eats the sub context.
+
+    The whole pack enters the sub system prompt, so the coordinator must see the
+    weight before launch: soft limit BUDGET_SOFT_CHARS, hard BUDGET_HARD_CHARS.
+    The total uses the ACTUAL pack size (total_override from render_pack — everything
+    except this report): overhead (section headers, separators, the wave-2 contract,
+    collegium findings, auto reasons) is never hidden.
+    """
+    skills_total = sum(size for _, size in skill_sizes)
+    components = role_chars + skills_total + brief_chars + audit_chars + spec_chars + kick_chars
+    total = components if total_override is None else total_override
+    if total_override is not None:
+        overhead_chars = max(0, total_override - components)
+    lines = [
+        "## PACK CONTEXT BUDGET (spawn-pack)",
+        "",
+        "| Section | Characters |",
+        "|---|---|",
+        f"| Role card `{role}` | {role_chars} |",
+    ]
+    for sname, size in skill_sizes:
+        lines.append(f"| Skill `{sname}` | {size} |")
+    lines.extend([
+        f"| Skills — total ({len(skill_sizes)}) | {skills_total} |",
+        f"| Brief and acceptance criteria | {brief_chars} |",
+        f"| `AUDIT_PACK` | {audit_chars} |",
+        f"| `SPEC_PACK` | {spec_chars} |",
+        f"| `REVIEWER_KICK` | {kick_chars} |",
+        f"| Overhead (headers, separators, wave contract) | {overhead_chars} |",
+        f"| **Total pack (excluding this report)** | **{total}** |",
+        "",
+    ])
+    if total <= BUDGET_SOFT_CHARS:
+        verdict = f"OK — the pack fits the budget ({BUDGET_SOFT_CHARS} chars soft limit)."
+    elif total <= BUDGET_HARD_CHARS:
+        verdict = (
+            f"WARN — heavy pack ({total} > {BUDGET_SOFT_CHARS}): shorten the brief and packs, "
+            "issue skills pointwise (--skills); the sub reads long rules by link itself."
+        )
+    else:
+        verdict = (
+            f"CRIT — pack overloaded ({total} > {BUDGET_HARD_CHARS}): launch forbidden until trimmed — "
+            "a sub with such a pack loses the instructions in the context tail."
+        )
+    lines.append(f"**Verdict:** {verdict}")
+    lines.append(
+        "No memory for subs: fresh context + this pack is their whole world "
+        "(canon MEMORY.md)."
+    )
+    return "\n".join(lines)
+
+
+def render_pack(
+    *,
+    issue: int,
+    short_size: str,
+    wave: int,
+    role: str,
+    role_cfg: dict,
+    skill_names: list[str],
+    auto_reasons: list[str],
+    skills_map: dict[str, Path],
+    radius: str,
+    swap_from: str | None,
+    wave1_sha: str,
+    collegium_findings: str,
+    brief: str,
+    audit_pack: str,
+    spec_pack: str,
+    reviewer_kick: str,
+) -> tuple[str, int]:
+    """Returns (the ready pack, actual pack size excluding the budget report)."""
+    role_prompt = strip_frontmatter((ROOT / role_cfg["prompt"]).read_text(encoding="utf-8"))
+    mode_banner = (
+        "WRITES ALLOWED ONLY INSIDE THE TASK RADIUS (clean-room fresh subagent)"
+        if role_cfg["write_access"]
+        else "STRICTLY READ-ONLY: file changes (Write / Edit / commit) FORBIDDEN"
+    )
+    issue_label = f"Issue #{issue}" if issue > 0 else "Pre-Board Audit (#0)"
+
+    sections: list[str] = [
+        f"# SPAWN PACK — {issue_label} · size:{short_size} · Wave {wave} · Role: `{role}`",
+        "",
+        "## WHO YOU ARE AND YOUR ACCESS MODE",
+        f"- **Assigned role:** `{role}` ({role_cfg['deliverable']})",
+        f"- **Tool mode:** {mode_banner}",
+        f"- **Skills issued by the coordinator:** {', '.join(f'`{s}`' for s in skill_names)}",
+        f"- **Allowed file radius:** {radius or '<set by the task brief — never leave the bounds>'}",
+        "- **Memory:** a sub has none — the whole task context lives in this pack "
+        "(canon MEMORY.md: subs have no memory).",
+    ]
+    if auto_reasons:
+        sections.append(f"- **Skill auto-selection (--auto):** {'; '.join(auto_reasons)}")
+
+    if role == "executor":
+        sections.append(
+            "- **Mandatory rule (reasoning and rule bypasses) — read before code:** "
+            "the delivery shows the why (the checked criterion + what refuted the alternatives), "
+            "every rule bypass is recorded (what is bypassed, why, what compensates the risk); "
+            "the reviewer returns a delivery without a visible why or a bypass record."
+        )
+
+    if wave == 2 and swap_from:
+        sections.extend([
+            "",
+            "## WAVE-2 ROLE-SWAP CONTRACT",
+            f"- In wave 1 your role was `{swap_from}`; in wave 2 your role is **`{role}`**.",
+            f"- Wave-1 commit: `{wave1_sha or '<wave-1 SHA>'}`.",
+            "- **No self-review:** nobody approves their own commit.",
+            (
+                "- As the new executor (former reviewer): close the wave-1 collegium findings with your own hands "
+                "and add hard adversarial/edge-case tests on top of the wave-1 commit."
+                if role == "executor"
+                else "- As the new reviewer (former wave-1 executor): verify the wave-2 diff harshly with a fresh `python3 scripts/preflight` run; your own code is approved only by your partner."
+            ),
+        ])
+        if collegium_findings:
+            sections.extend(["", "### Wave-1 collegium findings to fix/verify", collegium_findings.strip()])
+
+    sections.extend([
+        "",
+        "---",
+        "",
+        role_prompt,
+        "",
+        "---",
+        "",
+        "## ISSUED SKILLS (skills/)",
+    ])
+
+    skill_sizes: list[tuple[str, int]] = []
+    for sname in skill_names:
+        sbody = strip_frontmatter(skills_map[sname].read_text(encoding="utf-8"))
+        skill_sizes.append((sname, len(sbody)))
+        sections.extend(["", sbody])
+
+    sections.extend([
+        "",
+        "---",
+        "",
+        "## TASK CONTEXT PACK (CONTEXT_PACK)",
+        "",
+        "### 1. Brief and acceptance criteria",
+        brief or (f"See the body of issue #{issue} (linked issue: #{issue})." if issue > 0 else "Initial end-to-end read-only audit of the repository; no code changes."),
+    ])
+
+    if short_size == "S" and role == "executor" and not (audit_pack or spec_pack):
+        sections.extend([
+            "",
+            "### 2. Fast-Track mode (size:S)",
+            "No pre-code GATE OPEN pause: run a compact mini-audit (🎯 CONCLUSION), "
+            "make the exact fix inside the radius, run `python3 scripts/preflight`, hand the branch to an independent reviewer.",
+        ])
+    else:
+        sections.extend([
+            "",
+            "### 2. AUDIT_PACK (bounds, invariants, break points — from the auditor)",
+            audit_pack or "<FILL BEFORE THE EXECUTOR LAUNCH>",
+            "",
+            "### 3. SPEC_PACK (chosen solution and criteria table — from the researcher)",
+            spec_pack or "<FILL BEFORE THE EXECUTOR LAUNCH>",
+            "",
+            "### 4. REVIEWER_KICK (pre-code reviewer kick — instant-return traps)",
+            reviewer_kick or "<FILL BEFORE THE EXECUTOR LAUNCH>",
+        ])
+
+    # The budget uses the actual pack size (excluding the budget report itself):
+    # overhead — section headers, separators, the wave-2 contract, collegium findings,
+    # auto reasons on their own lines; the total is never understated.
+    core = "\n".join(sections).rstrip()
+    total_chars = len(core)
+    components = (
+        len(role_prompt) + sum(size for _, size in skill_sizes)
+        + len(brief) + len(audit_pack) + len(spec_pack) + len(reviewer_kick)
+    )
+    budget = context_budget_block(
+        role=role,
+        role_chars=len(role_prompt),
+        skill_sizes=skill_sizes,
+        brief_chars=len(brief),
+        audit_chars=len(audit_pack),
+        spec_chars=len(spec_pack),
+        kick_chars=len(reviewer_kick),
+        overhead_chars=max(0, total_chars - components),
+        total_override=total_chars,
+    )
+    rendered = core + "\n\n---\n\n" + budget + "\n"
+    return rendered, total_chars
+
+
+def generate_fullstack_audit_bundle(
+    *,
+    schema: dict,
+    skills_map: dict[str, Path],
+    issue: int,
+    out_dir: Path,
+    brief: str,
+) -> int:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    common_note = (
+        brief
+        or "Run a full evidence-based read-only audit of the finished project (frontend + API + backend/DB) "
+        "with exact file:line references, cutting the findings into size:S / size:M / size:L cards."
+    )
+    specs = [
+        (
+            "01-auditor-frontend.md",
+            "auditor",
+            ["subagent-collegium", "fullstack-audit", "ui-render-verification", "edge-case-testing"],
+            "Frontend / client layer (components, screens, state, styles, API calls, build config)",
+            f"{common_note}\n\n**Your focus (Layer 1 — frontend):** the real component-to-API wiring, all 5 screen states, "
+            "double-submit blocking, 1440px/375px geometry, console errors, public env leaks, hardcoded localhost.",
+        ),
+        (
+            "02-auditor-api.md",
+            "auditor",
+            ["subagent-collegium", "fullstack-audit", "cli-and-api-robustness", "edge-case-testing"],
+            "API layer (routes, controllers/handlers, request and response schemas, middleware, authn/authz)",
+            f"{common_note}\n\n**Your focus (Layer 2 — API and permissions):** real responses matching frontend expectations, "
+            "object-level authorization (IDOR), input validation, pagination, idempotency, CORS/CSRF, error codes without stack-trace leaks.",
+        ),
+        (
+            "03-auditor-backend.md",
+            "auditor",
+            ["subagent-collegium", "fullstack-audit", "cli-and-api-robustness", "data-migration", "root-cause-debugging"],
+            "Backend, DB, migrations, background workers, integrations, and launch configuration",
+            f"{common_note}\n\n**Your focus (Layer 3 — backend and data):** transaction boundaries, races, N+1 and indexes, "
+            "migrations and data backward compatibility, empty catches / swallowed errors, external-call timeouts, secrets and fail-fast config.",
+        ),
+        (
+            "04-reviewer-seams.md",
+            "reviewer",
+            ["adversarial-review", "fullstack-audit", "edge-case-testing", "bus-delivery"],
+            "The seams of all three layers (frontend <-> API <-> backend/DB) — verifying reports 01..03",
+            f"{common_note}\n\n**Your focus (cross-layer arbitrator):** take the reports of the three layer sub-auditors (FE, API, BE), "
+            "drop unsupported guesses without a file:line, find contract mismatches BETWEEN layers, and assemble a single prioritized "
+            "P0 / P1 / P2 findings registry, cut into independent size:S / size:M / size:L cards.",
+        ),
+    ]
+
+    rendered_packs: list[tuple[str, str]] = []
+    for filename, role, sk_list, radius_desc, role_brief in specs:
+        valid_skills = [s for s in sk_list if s in skills_map]
+        content, total_chars = render_pack(
+            issue=issue,
+            short_size="L",
+            wave=1,
+            role=role,
+            role_cfg=schema["subagent_roles"][role],
+            skill_names=valid_skills,
+            auto_reasons=["--preset fullstack-audit"],
+            skills_map=skills_map,
+            radius=radius_desc,
+            swap_from=None,
+            wave1_sha="",
+            collegium_findings="",
+            brief=role_brief,
+            audit_pack="Filled by this layer audit (strictly read-only, with file:line).",
+            spec_pack="Assembled after the P0/P1/P2 matrix is consolidated from the audit.",
+            reviewer_kick="Guesses without reading a file or running a check are forbidden; so are any code edits during the audit.",
+        )
+        if total_chars > BUDGET_HARD_CHARS:
+            print(
+                f"spawn-pack ERROR: preset pack {filename} — {total_chars} chars exceeds the hard limit "
+                f"{BUDGET_HARD_CHARS} (CRIT): launch forbidden until trimmed. Shrink this pack's skill set "
+                "or the brief; the preset files were not written.",
+                file=sys.stderr,
+            )
+            return 2
+        rendered_packs.append((filename, content))
+
+    written: list[str] = []
+    for filename, content in rendered_packs:
+        dst = out_dir / filename
+        dst.write_text(content, encoding="utf-8")
+        written.append(filename)
+
+    runbook = "\n".join([
+        "# Coordinator memo: full three-layer audit (frontend + API + backend)",
+        "",
+        "1. Run three independent read-only subagents in parallel with the prompts:",
+        "   - `01-auditor-frontend.md`",
+        "   - `02-auditor-api.md`",
+        "   - `03-auditor-backend.md`",
+        "2. Hand the three reports to the fourth subagent (04-reviewer-seams) for a cross-check of the FE/API/BE seams and false-positive filtering.",
+        "3. Agree the prioritized P0/P1/P2 table with the owner, open size:S / size:M / size:L cards, and run clean executors via `scripts/spawn-pack --auto` with the wave-2 role swap.",
+        "",
+    ])
+    (out_dir / "00-COORDINATOR-RUNBOOK.md").write_text(runbook, encoding="utf-8")
+    written.insert(0, "00-COORDINATOR-RUNBOOK.md")
+    print(f"spawn-pack PRESET OK: {out_dir} -> {', '.join(written)}")
+    return 0
+
+
+def print_catalog(schema: dict) -> int:
+    print("=== Subagent roles (agents/ + .claude/agents/) ===")
+    for role, cfg in schema["subagent_roles"].items():
+        rw = "WRITE (fresh context mandatory)" if cfg["write_access"] else "READ-ONLY (Write/Edit forbidden)"
+        defaults = ",".join(cfg["default_skills"])
+        print(f"  - {role:10s} [{rw}] default_skills={defaults} -> {cfg['deliverable']}")
+    print("\n=== Available skills (skills/ + .claude/skills/ + .agents/skills/) ===")
+    for name, path in available_skills().items():
+        print(f"  - {name:24s} ({path.relative_to(ROOT)})")
+    print("\n=== Auto-selection quick modes ===")
+    print("  - --auto [--labels type:bugfix] [--radius frontend/...,api/...]  (auto-select skills for the task)")
+    print("  - --auto --from-issue --issue <N> [--repo owner/repo]            (auto-select straight from a GitHub issue)")
+    print("  - --preset fullstack-audit --output-dir /tmp/audit-packs         (4 packs: FE + API + BE + seams)")
+    print("\n=== Collegium tiers (schema/bus.json) ===")
+    for size, tcfg in schema["tiers"].items():
+        roles = "+".join(tcfg["subagents_required"])
+        print(f"  - {size:6s}: mode={tcfg['mode']} waves={tcfg['waves']} roles={roles} pre_gate={tcfg['pre_action_gate_pause']}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--list", action="store_true", help="Show the catalog of roles, skills, auto modes, and S/M/L tiers")
+    p.add_argument("--preset", choices=("fullstack-audit",), help="Generate a ready prompt set for the scenario")
+    p.add_argument("--output-dir", type=Path, help="Output folder for --preset fullstack-audit")
+    p.add_argument("--role", choices=("auditor", "researcher", "executor", "reviewer"), help="Subagent role")
+    p.add_argument("--skills", default="", help="Comma-separated skills ('default', 'auto', or a list)")
+    p.add_argument("--env-skills", default="", help="Project stack skills, comma-separated (on top of project.json env_skills)")
+    p.add_argument("--project-config", type=Path, help="Explicit project.json path (for env_skills and project.repo)")
+    p.add_argument("--project-root", type=Path, help="Target project root to find local .claude/skills and .agents/skills")
+    p.add_argument("--auto", action="store_true", help="Auto-select skills from labels, radius, and brief")
+    p.add_argument("--explain-skills", action="store_true", help="Show only the selected skills and the selection reasons")
+    p.add_argument("--labels", default="", help="Issue labels comma-separated for auto-selection (e.g. type:bugfix,size:M)")
+    p.add_argument("--from-issue", action="store_true", help="Pull labels, title, and brief of a live issue via gh api")
+    p.add_argument("--repo", default="", help="owner/repo for --from-issue (default: git remote origin)")
+    p.add_argument("--size", default="M", choices=("S", "M", "L", "size:S", "size:M", "size:L"), help="Task size")
+    p.add_argument("--issue", type=int, help="Task issue number (or 0 for the initial audit before cards exist)")
+    p.add_argument("--wave", type=int, default=1, choices=(1, 2), help="Collegium wave number (1 or 2)")
+    p.add_argument("--swap-from", choices=("auditor", "researcher", "executor", "reviewer"),
+                   help="This contour's previous role before the wave-2 role swap")
+    p.add_argument("--wave1-sha", default="", help="Exact SHA of the wave-1 commit (mandatory on a wave-2 role swap)")
+    p.add_argument("--brief", default="", help="Short brief and acceptance criteria of the task")
+    p.add_argument("--brief-file", help="Brief file path")
+    p.add_argument("--radius", default="", help="Allowed file radius (comma-separated)")
+    p.add_argument("--audit-pack", default="", help="Compact AUDIT_PACK from the sub-auditor")
+    p.add_argument("--audit-file", help="File holding the AUDIT_PACK")
+    p.add_argument("--spec-pack", default="", help="Compact SPEC_PACK from the sub-researcher")
+    p.add_argument("--spec-file", help="File holding the SPEC_PACK")
+    p.add_argument("--reviewer-kick", default="", help="Pre-code reviewer kick (3-5 failure traps)")
+    p.add_argument("--kick-file", help="File holding the REVIEWER_KICK")
+    p.add_argument("--collegium-findings", default="", help="Wave-1 collegium findings for wave-2 rework")
+    p.add_argument("--allow-incomplete", action="store_true",
+                   help="Allow generating a draft template with placeholders (for initial preparation)")
+    p.add_argument("--output", type=Path, help="Save the assembled prompt to a file")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    schema = load_schema()
+    extra_roots = [args.project_root.resolve()] if args.project_root else []
+    try:
+        overlay = load_overlay(ROOT, args.project_config)
+    except ValueError as exc:
+        print(f"spawn-pack ERROR: {exc}", file=sys.stderr)
+        return 2
+    if overlay.get("path"):
+        extra_roots.append(Path(overlay["path"]).resolve().parent)
+    skills_map = available_skills(extra_roots)
+
+    if args.list:
+        return print_catalog(schema)
+
+    try:
+        brief = read_arg_or_file(args.brief, args.brief_file, "brief")
+        audit_pack = read_arg_or_file(args.audit_pack, args.audit_file, "audit-pack")
+        spec_pack = read_arg_or_file(args.spec_pack, args.spec_file, "spec-pack")
+        reviewer_kick = read_arg_or_file(args.reviewer_kick, args.kick_file, "reviewer-kick")
+    except ValueError as exc:
+        print(f"spawn-pack ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    if args.preset == "fullstack-audit":
+        out_dir = args.output_dir or (Path("/tmp") / "fullstack-audit-packs")
+        return generate_fullstack_audit_bundle(
+            schema=schema,
+            skills_map=skills_map,
+            issue=args.issue if args.issue is not None else 0,
+            out_dir=out_dir,
+            brief=brief,
+        )
+
+    if not args.role:
+        parser.error("pass --role (or --list / --preset fullstack-audit)")
+    if args.issue is None:
+        parser.error("pass --issue <task number> (or --issue 0 for the initial audit before cards)")
+    if args.issue == 0 and args.role == "executor" and not args.allow_incomplete:
+        print("spawn-pack ERROR: --issue 0 is allowed only for the initial read-only audit/research/review; executor needs an issue card.", file=sys.stderr)
+        return 2
+
+    labels = [x.strip() for x in args.labels.split(",") if x.strip()]
+    size_arg = args.size
+    if args.from_issue:
+        if args.issue <= 0:
+            print("spawn-pack ERROR: --from-issue needs a real --issue > 0.", file=sys.stderr)
+            return 2
+        try:
+            repo_slug = detect_repo_slug(args.repo or overlay["project"].get("repo", ""))
+            live_labels, live_title, live_body = fetch_issue_metadata(repo_slug, args.issue)
+        except ValueError as exc:
+            print(f"spawn-pack ERROR: {exc}", file=sys.stderr)
+            return 2
+        for lbl in live_labels:
+            if lbl not in labels:
+                labels.append(lbl)
+            if lbl in {"size:S", "size:M", "size:L"} and args.size == "M":
+                size_arg = lbl
+        if not brief:
+            brief = f"**{live_title}**\n\n{live_body}".strip()
+
+    for lbl in labels:
+        if lbl in {"size:S", "size:M", "size:L"} and args.size == "M":
+            size_arg = lbl
+
+    size_key = size_arg if size_arg.startswith("size:") else f"size:{size_arg}"
+    short_size = size_key.split(":")[1]
+    role_cfg = schema["subagent_roles"][args.role]
+
+    raw_skills = args.skills.strip()
+    use_auto = args.auto or raw_skills == "auto" or "auto" in {s.strip() for s in raw_skills.split(",") if s.strip()}
+
+    if not raw_skills and not use_auto:
+        print(
+            f"spawn-pack ERROR: the coordinator must issue skills explicitly via --skills "
+            f"(e.g. --skills {','.join(role_cfg['default_skills'])}) or enable --auto.",
+            file=sys.stderr,
+        )
+        return 2
+
+    auto_reasons: list[str] = []
+    if use_auto:
+        combined_text = "\n".join(x for x in (brief, audit_pack, spec_pack, reviewer_kick, args.collegium_findings) if x)
+        skill_names, auto_reasons = auto_select_skills(
+            role=args.role,
+            role_defaults=list(role_cfg["default_skills"]),
+            available=skills_map,
+            labels=labels,
+            radius=args.radius,
+            combined_text=combined_text,
+            wave=args.wave,
+        )
+        extra_manual = [s.strip() for s in raw_skills.split(",") if s.strip() and s.strip() not in {"auto", "default"}]
+        for extra in extra_manual:
+            if extra not in skill_names:
+                skill_names.append(extra)
+                auto_reasons.append(f"`{extra}` (added manually via --skills)")
+    elif raw_skills == "default":
+        skill_names = list(role_cfg["default_skills"])
+    else:
+        skill_names = [s.strip() for s in raw_skills.split(",") if s.strip()]
+        for must_have in role_cfg["default_skills"]:
+            if must_have not in skill_names:
+                skill_names.insert(0, must_have)
+
+    env_skill_list = list(overlay.get("env_skills", [])) + [
+        s.strip() for s in args.env_skills.split(",") if s.strip()
+    ]
+    for esk in env_skill_list:
+        if esk not in skill_names:
+            skill_names.append(esk)
+            auto_reasons.append(f"`{esk}` (project environment/stack skill)")
+
+    unknown = [s for s in skill_names if s not in skills_map]
+    if unknown:
+        print(f"spawn-pack ERROR: unknown skills: {', '.join(unknown)}. Available: {', '.join(skills_map)}", file=sys.stderr)
+        return 2
+
+    if args.explain_skills:
+        print(json.dumps({"role": args.role, "size": size_key, "skills": skill_names, "reasons": auto_reasons}, ensure_ascii=False, indent=2))
+        return 0
+
+    # Mechanical input checks for a fresh M/L executor and the wave-2 role swap
+    if args.wave == 2:
+        if not args.swap_from:
+            print("spawn-pack ERROR: --wave 2 needs --swap-from <previous role> (role-swap control).", file=sys.stderr)
+            return 2
+        if args.swap_from == args.role:
+            print(f"spawn-pack ERROR: wave 2 requires the roles to swap (--swap-from {args.swap_from} == --role {args.role}).", file=sys.stderr)
+            return 2
+        if not args.wave1_sha and not args.allow_incomplete:
+            print("spawn-pack ERROR: --wave 2 needs --wave1-sha <sha7> to rule out self-review of the wave-1 commit.", file=sys.stderr)
+            return 2
+
+    if args.role == "executor" and short_size in {"M", "L"} and not args.allow_incomplete:
+        missing = []
+        if not audit_pack:
+            missing.append("--audit-pack / --audit-file (from the sub-auditor)")
+        if not spec_pack:
+            missing.append("--spec-pack / --spec-file (from the sub-researcher)")
+        if not reviewer_kick:
+            missing.append("--reviewer-kick / --kick-file (pre-code kick from the sub-reviewer)")
+        if missing:
+            print(
+                f"spawn-pack ERROR: launching a fresh executor on size:{short_size} without the full collegium pack is forbidden:\n  - "
+                + "\n  - ".join(missing),
+                file=sys.stderr,
+            )
+            return 2
+
+    rendered, total_chars = render_pack(
+        issue=args.issue,
+        short_size=short_size,
+        wave=args.wave,
+        role=args.role,
+        role_cfg=role_cfg,
+        skill_names=skill_names,
+        auto_reasons=auto_reasons,
+        skills_map=skills_map,
+        radius=args.radius,
+        swap_from=args.swap_from,
+        wave1_sha=args.wave1_sha,
+        collegium_findings=args.collegium_findings,
+        brief=brief,
+        audit_pack=audit_pack,
+        spec_pack=spec_pack,
+        reviewer_kick=reviewer_kick,
+    )
+    if total_chars > BUDGET_HARD_CHARS:
+        print(
+            f"spawn-pack ERROR: pack of {total_chars} chars (actual size, overhead included) exceeds "
+            f"the hard limit {BUDGET_HARD_CHARS} — launch forbidden until trimmed (CRIT): a sub with such a pack "
+            "loses the instructions in the context tail. Shorten the brief and the AUDIT/SPEC/KICK packs; issue skills "
+            "pointwise (--skills) instead of the full set (see the PACK CONTEXT BUDGET block).",
+            file=sys.stderr,
+        )
+        return 2
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding="utf-8")
+        print(f"spawn-pack OK: wrote {args.output} ({len(rendered.splitlines())} lines, skills: {','.join(skill_names)})")
+    else:
+        sys.stdout.write(rendered)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

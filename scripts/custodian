@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""custodian — single entry of the background hygiene agents pilot.
+
+Reads the `custodians` roles from the project overlay project.json, runs each
+role's check command (an existing script/mode), and compares the result with the
+previous run (state file, default `.custodian-state.json` at the canon root,
+gitignored). Prints the `👤 NEEDS-HUMAN` marker ONLY on a new deviation from the
+previous run; no change — a quiet `ok`. The first run of a role is the baseline
+and never shouts.
+
+Observer boundaries: a custodian only PRINTS markers — it writes no code, creates
+no issues (issue creation is a coordinator decision), and touches no `status:*` /
+`to:*` labels. No new node type in schema/bus.json: the `👤 NEEDS-HUMAN` /
+`📣 PING` / `❓ QUESTION` markers and regular labels are reused as-is.
+
+Pilot roles (kind):
+  schema-sentinel  — label check: tests/check_core_labels.py --report-extra (missing+extra);
+  board-gardener   — board drift: scripts/board_link.py --hygiene;
+  doc-linter       — regression.py counters (broken/purity/drift) vs the previous run;
+  memory-gardener  — memory layer hygiene: scripts/memory-lint (MEMORY.md index budget,
+                     index<->files binding).
+
+Modes: --once (default) — one pass over all roles; --list — show the roles.
+Cron is not configured by the canon; the script is deterministic and ready for it.
+Noise limit: 3 false alarms of a role in a row = the owner pauses the role
+(removed from project.json).
+"""
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from project_overlay import load_overlay  # noqa: E402
+
+NEEDS_HUMAN = "👤 NEEDS-HUMAN"
+DEFAULT_STATE_FILE = ".custodian-state.json"
+CHECK_TIMEOUT = 600
+
+
+def run_check(command: str, cwd: Path) -> dict:
+    """Runs the role check command and returns a machine-comparable result snapshot."""
+    try:
+        proc = subprocess.run(
+            command, shell=True, cwd=cwd, text=True,
+            capture_output=True, timeout=CHECK_TIMEOUT,
+        )
+        return {"exit": proc.returncode, "output": f"{proc.stdout}{proc.stderr}"}
+    except subprocess.TimeoutExpired:
+        return {"exit": 124, "output": f"custodian: check exceeded the {CHECK_TIMEOUT}s timeout\n"}
+
+
+def snapshot_digest(snapshot: dict) -> str:
+    """Stable comparison key across runs (exit code + normalized output)."""
+    normalized = "\n".join(snapshot["output"].splitlines()).strip()
+    return f"exit={snapshot['exit']}\n{normalized}"
+
+
+def load_state(state_path: Path) -> dict:
+    if not state_path.is_file():
+        return {}
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--once", action="store_true", default=True,
+                   help="One pass over all roles (default mode)")
+    p.add_argument("--list", action="store_true", help="Show the custodians roles from the overlay and exit")
+    p.add_argument("--root", type=Path, default=SCRIPTS.parent, help="Canon root")
+    p.add_argument("--project-config", type=Path, help="Explicit project.json path")
+    p.add_argument("--state", type=Path, default=None,
+                   help=f"State file with previous snapshots (default <root>/{DEFAULT_STATE_FILE})")
+    args = p.parse_args(argv)
+
+    root = args.root.resolve()
+    try:
+        overlay = load_overlay(root, args.project_config)
+    except ValueError as exc:
+        print(f"custodian: {exc}", file=sys.stderr)
+        return 2
+
+    custodians = overlay.get("custodians", [])
+    if args.list:
+        if not custodians:
+            print("custodian: no custodians roles declared in the overlay")
+            return 0
+        for c in custodians:
+            cadence = f" (cadence: {c['cadence']})" if c["cadence"] else ""
+            print(f"{c['id']}\t{c['kind']}\t{c['check']}{cadence}")
+        return 0
+    if not custodians:
+        print("custodian: no custodians roles declared in the overlay — nothing to watch")
+        return 0
+
+    state_path = args.state if args.state is not None else root / DEFAULT_STATE_FILE
+    state = load_state(state_path)
+    new_state: dict = {}
+    alerts = 0
+
+    for c in custodians:
+        key = c["id"]
+        snapshot = run_check(c["check"], root)
+        digest = snapshot_digest(snapshot)
+        new_state[key] = {"kind": c["kind"], "check": c["check"], "digest": digest}
+
+        previous = state.get(key)
+        if c["kind"] == "memory-gardener" and snapshot["exit"] != 0:
+            # For memory-gardener any non-zero result is UNHEALTHY, not a successful
+            # baseline: code 3 means no root, code 1/2 a lint/config failure.
+            # Repeat NEEDS-HUMAN until the setup/check goes green.
+            alerts += 1
+            print(f"{NEEDS_HUMAN} custodian[{key}] ({c['kind']}): UNHEALTHY "
+                  f"(exit={snapshot['exit']}; check: {c['check']})")
+            for line in snapshot["output"].splitlines()[:20]:
+                print(f"  {line}")
+            continue
+        if previous is None:
+            # The first run of a role is the baseline: record it, stay silent (otherwise
+            # every new watcher would shout at once on any project state).
+            print(f"custodian: {key} ({c['kind']}) — baseline recorded, ok")
+            continue
+        if previous.get("digest") == digest:
+            print(f"custodian: {key} ({c['kind']}) — ok")
+            continue
+
+        alerts += 1
+        print(f"{NEEDS_HUMAN} custodian[{key}] ({c['kind']}): new deviation from the previous run "
+              f"(check: {c['check']})")
+        diff = difflib.unified_diff(
+            (previous.get("digest") or "").splitlines(), digest.splitlines(),
+            fromfile=f"previous/{key}", tofile=f"current/{key}", lineterm="",
+        )
+        for line in list(diff)[:40]:
+            print(f"  {line}")
+
+    try:
+        state_path.write_text(json.dumps(new_state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"custodian: failed to write the state file {state_path}: {exc}", file=sys.stderr)
+        return 2
+
+    if alerts:
+        print(f"custodian: {alerts} deviation(s) — human required (see the markers above)")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

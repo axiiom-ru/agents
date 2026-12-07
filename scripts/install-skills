@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""install-skills — sync of the native CLI folders (.claude/, .agents/) and roll-out into projects.
+
+Two jobs, no manual copying:
+1) In this repository, syncs the canon role cards agents/{auditor,researcher,executor,reviewer}.md
+   and the skills skills/*/SKILL.md into the native CLI auto-discovery folders:
+   - .claude/agents/*.md and .claude/skills/*/SKILL.md (Claude Code and compatible CLIs);
+   - .agents/skills/*/SKILL.md (Codex CLI / the universal agent-skills standard).
+   The --check mode is enforced by scripts/preflight (zero drift).
+2) Rolls roles, skills and (with --with-harness) the scripts/spawn-pack generator into any
+   target project repository (--target /path/to/project), honoring the adoption rule:
+   differing local files are never overwritten without --force.
+
+Classification of files in .claude/skills/ and .agents/skills/ outside the canon mapping.
+Names come from three sources: the canon (skills/), the project env_skills (project.json via
+the project_overlay loader), and the rest. Semantics by name, honestly, no body comparison:
+  (a) canon skill — the path is in the skills/ mapping (synced normally);
+  (b) env_skill — the skill directory is declared in project.json env_skills: the project
+      owner explicitly declared it a local stack skill (PROJECT.template.md), so the
+      declaration is the single source of truth. --check counts such files OK, a normal
+      run keeps them (KEEP), --force does NOT remove them: removal requires explicit
+      --force --prune-env-skill <name>;
+  (c) the rest (stale canon mirror / undeclared skill / junk) — --check errors, a normal
+      run cleans it up like .claude/agents.
+Body comparison is not used: a custom env_skill can be indistinguishable from a mirror by
+content, and the "mirror or project skill" decision belongs to the project owner via
+env_skills in project.json.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA_PATH = ROOT / "schema" / "bus.json"
+SCRIPTS_DIR = Path(__file__).resolve().parent
+
+
+def load_env_skills(canon_root: Path) -> tuple[list[str], str]:
+    """Reads the project env_skills via the existing project_overlay loader.
+
+    Search order: AGENT_PROJECT_CONFIG → <canon_root>/project.json →
+    <canon_root>/../project.json (workflow/ layout). Returns (names, source).
+    """
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    import project_overlay  # noqa: E402  (lives next to install-skills)
+
+    overlay = project_overlay.load_overlay(canon_root)
+    source = overlay.get("path") or "project.json not found — env_skills empty"
+    return list(overlay.get("env_skills", [])), str(source)
+
+
+def skill_name_of(rel: str, prefixes: tuple[str, ...] = (".claude/skills/", ".agents/skills/")) -> str | None:
+    """Skill directory name for a rel-path inside the native skill folders, else None."""
+    for prefix in prefixes:
+        if rel.startswith(prefix):
+            return rel[len(prefix):].split("/", 1)[0]
+    return None
+
+
+def classify_extra(rel: str, env_skills: frozenset[str]) -> str:
+    """Classify a file outside the canon mapping: env_skill | stale_mirror.
+
+    env_skill — the skill directory name is declared in project.json; everything else
+    (a stale canon mirror, an undeclared skill, junk) — stale_mirror.
+    """
+    name = skill_name_of(rel)
+    if name is not None and name in env_skills:
+        return "env_skill"
+    return "stale_mirror"
+
+
+def canonical_sources(root: Path = ROOT) -> tuple[dict[str, Path], dict[str, Path]]:
+    schema = json.loads((root / "schema" / "bus.json").read_text(encoding="utf-8"))
+    roles: dict[str, Path] = {}
+    for role_name, cfg in sorted(schema["subagent_roles"].items()):
+        p = root / cfg["prompt"]
+        if not p.is_file():
+            raise FileNotFoundError(f"role card not found {role_name}: {p}")
+        roles[role_name] = p
+
+    skills: dict[str, Path] = {}
+    skills_dir = root / "skills"
+    for child in sorted(skills_dir.iterdir()):
+        skill_md = child / "SKILL.md"
+        if child.is_dir() and skill_md.is_file():
+            skills[child.name] = skill_md
+    return roles, skills
+
+
+def skill_dir_files(skill_path: Path) -> list[Path]:
+    """Skill assets for roll-out; pilots/ directories are local data, never mirrored."""
+    extras: list[Path] = []
+    for f in sorted(skill_path.rglob("*")):
+        rel = f.relative_to(skill_path)
+        if (f.is_file() and f != skill_path / "SKILL.md"
+                and "__pycache__" not in f.parts and "pilots" not in rel.parts):
+            extras.append(f)
+    return extras
+
+
+def expected_native_map(roles: dict[str, Path], skills: dict[str, Path]) -> dict[str, Path]:
+    """Returns a map destination_rel_path -> source_file for native auto-discovery."""
+    mapping: dict[str, Path] = {}
+    for role_name, src in roles.items():
+        mapping[f".claude/agents/{role_name}.md"] = src
+    for skill_name, src in skills.items():
+        mapping[f".claude/skills/{skill_name}/SKILL.md"] = src
+        mapping[f".agents/skills/{skill_name}/SKILL.md"] = src
+        for extra in skill_dir_files(src.parent):
+            rel = extra.relative_to(src.parent.parent)
+            mapping[f".claude/skills/{rel}"] = extra
+            mapping[f".agents/skills/{rel}"] = extra
+    return mapping
+
+
+def expected_harness_map(roles: dict[str, Path], skills: dict[str, Path], root: Path = ROOT) -> dict[str, Path]:
+    """Extra files when rolling out --with-harness into a target project."""
+    mapping: dict[str, Path] = {
+        "schema/bus.json": root / "schema" / "bus.json",
+        "scripts/spawn-pack": root / "scripts" / "spawn-pack",
+        "scripts/install-skills": root / "scripts" / "install-skills",
+        # project.json loader — install-skills needs it in an adopted project to classify env_skills
+        "scripts/project_overlay.py": root / "scripts" / "project_overlay.py",
+    }
+    for doc_name in ("README.md", "collegium.md"):
+        p = root / "agents" / doc_name
+        if p.is_file():
+            mapping[f"agents/{doc_name}"] = p
+    for role_name, src in roles.items():
+        mapping[f"agents/{role_name}.md"] = src
+    skills_readme = root / "skills" / "README.md"
+    if skills_readme.is_file():
+        mapping["skills/README.md"] = skills_readme
+    for skill_name, src in skills.items():
+        mapping[f"skills/{skill_name}/SKILL.md"] = src
+        for extra in skill_dir_files(src.parent):
+            mapping[f"skills/{extra.relative_to(src.parent.parent)}"] = extra
+    return mapping
+
+
+def check_self_sync(
+    root: Path = ROOT,
+    env_skills: frozenset[str] = frozenset(),
+    canon_root: Path | None = None,
+    fix_hint: str = "python3 scripts/install-skills",
+) -> list[str]:
+    """Check the native mirrors in `root` against the canon in `canon_root` (equal by default).
+
+    With --check --project-root <host>, root is the host holding the .claude/.agents
+    mirrors; canon_root is the canon root (agents/, skills/, schema/). The FULL tree of
+    every skill is compared (SKILL.md + support/ and other files, see expected_native_map).
+    """
+    canon = canon_root if canon_root is not None else root
+    roles, skills = canonical_sources(canon)
+    expected = expected_native_map(roles, skills)
+    errors: list[str] = []
+
+    # Pilots contain execution fixtures/data, not reusable skill assets. Reject the
+    # directory structurally even when it is empty or holds only ignored files.
+    for mirror in (root / ".claude" / "skills", root / ".agents" / "skills"):
+        if mirror.is_dir():
+            for pilot_dir in mirror.rglob("pilots"):
+                if pilot_dir.is_dir():
+                    errors.append(f"pilots/ directory is forbidden in a native mirror: {pilot_dir.relative_to(root)}")
+
+    for rel_dst, src in sorted(expected.items()):
+        dst = root / rel_dst
+        if not dst.is_file():
+            errors.append(f"missing native mirror {rel_dst} (run: {fix_hint})")
+        elif dst.read_bytes() != src.read_bytes():
+            errors.append(f"content drift {rel_dst} != {src.relative_to(canon)} (run: {fix_hint})")
+
+    # Check for stale files in .claude/agents, .claude/skills and .agents/skills
+    managed_roots = [
+        root / ".claude" / "agents",
+        root / ".claude" / "skills",
+        root / ".agents" / "skills",
+    ]
+    expected_set = set(expected.keys())
+    canon_names = frozenset(skills.keys())
+    for mroot in managed_roots:
+        if not mroot.exists():
+            continue
+        for f in sorted(mroot.rglob("*")):
+            if f.is_file():
+                rel = f.relative_to(root).as_posix()
+                if rel in expected_set:
+                    continue
+                if rel.startswith((".claude/skills/", ".agents/skills/")):
+                    kind = classify_extra(rel, env_skills)
+                    if kind == "env_skill":
+                        # A stack skill declared in project.json (PROJECT.template.md) —
+                        # a normal part of the overlay, not a canon sync error.
+                        continue
+                    name = skill_name_of(rel)
+                    if name in canon_names:
+                        hint = f"foreign file inside the canon skill {name}"
+                    else:
+                        hint = "stale canon mirror or undeclared skill (add the name to env_skills in project.json if it is a project skill)"
+                    errors.append(f"extra file in a native folder: {rel} ({hint}; to clean, run {fix_hint})")
+                else:
+                    errors.append(f"extra stale file in a native folder: {rel}")
+
+    return errors
+
+
+def sync_into_target(
+    target: Path,
+    mapping: dict[str, Path],
+    *,
+    is_self: bool,
+    force: bool,
+    dry_run: bool,
+    env_skills: frozenset[str] = frozenset(),
+    prune_env_skills: frozenset[str] = frozenset(),
+) -> tuple[int, list[str]]:
+    conflicts: list[str] = []
+    actions: list[str] = []
+
+    for rel_dst, src in sorted(mapping.items()):
+        dst = target / rel_dst
+        src_bytes = src.read_bytes()
+        if dst.is_file():
+            if dst.read_bytes() == src_bytes:
+                actions.append(f"UNCHANGED {rel_dst}")
+                continue
+            if not is_self and not force:
+                conflicts.append(rel_dst)
+                continue
+            actions.append(f"UPDATE    {rel_dst}")
+        else:
+            actions.append(f"CREATE    {rel_dst}")
+
+        if not dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src_bytes)
+            if rel_dst.startswith("scripts/"):
+                dst.chmod(dst.stat().st_mode | 0o111)
+
+    if conflicts:
+        return 2, [f"CONFLICT (file exists and differs; pass --force): {c}" for c in conflicts]
+
+    # In --self mode, stale mirrors are removed when the source skill/role is deleted.
+    # Three classes of files in .claude/skills and .agents/skills: canon (in the mapping,
+    # synced), env_skill (declared in project.json — KEEP, --force does not remove it,
+    # only --force --prune-env-skill <name>), the rest (stale mirror/junk — cleaned
+    # normally, without --force).
+    if is_self:
+        expected_set = set(mapping.keys())
+
+        def remove_file(f: Path, mroot: Path) -> None:
+            if not dry_run:
+                f.unlink()
+                parent = f.parent
+                while parent != mroot and parent.exists() and not any(parent.iterdir()):
+                    parent.rmdir()
+                    parent = parent.parent
+
+        for sub in (".claude/agents", ".claude/skills", ".agents/skills"):
+            mroot = target / sub
+            if not mroot.exists():
+                continue
+            for f in sorted(mroot.rglob("*")):
+                rel = f.relative_to(target).as_posix()
+                if f.is_file() and rel not in expected_set:
+                    if sub == ".claude/agents":
+                        actions.append(f"REMOVE    {rel}")
+                        remove_file(f, mroot)
+                        continue
+                    if classify_extra(rel, env_skills) == "env_skill":
+                        name = skill_name_of(rel) or ""
+                        if name in prune_env_skills:
+                            actions.append(f"REMOVE    {rel} (env_skill, --force --prune-env-skill {name})")
+                            remove_file(f, mroot)
+                        else:
+                            actions.append(
+                                f"KEEP      {rel} (env_skill — declared in project.json, --force does not remove;"
+                                f" to remove: --force --prune-env-skill {name})"
+                            )
+                    else:
+                        actions.append(f"REMOVE    {rel} (stale mirror / not declared in env_skills project.json)")
+                        remove_file(f, mroot)
+
+    return 0, actions
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Check that .claude/ and .agents/ are byte-identical to agents/ and skills/")
+    parser.add_argument("--target", type=Path, help="Target project repository to install roles and skills into")
+    parser.add_argument("--project-root", type=Path, help="Target project root to install .claude/ and .agents/ (alias of --target for the workflow/ layout)")
+    parser.add_argument("--with-harness", action="store_true", help="With --target/--project-root also copy agents/, skills/, schema/bus.json and scripts/spawn-pack")
+    parser.add_argument("--force", action="store_true", help="Allow overwriting differing files in --target/--project-root (never removes env_skills — see --prune-env-skill)")
+    parser.add_argument(
+        "--prune-env-skill", action="append", default=[], metavar="NAME",
+        help="Name of a project.json env_skill to remove in --self mode; valid ONLY together with --force (repeatable)",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Show the plan without writing files to disk")
+    args = parser.parse_args(argv)
+
+    if args.prune_env_skill and not args.force:
+        parser.error("--prune-env-skill is meaningful only together with --force")
+
+    if args.target and args.project_root and args.target.resolve() != args.project_root.resolve():
+        parser.error("pass either --target or --project-root (or the same path twice)")
+
+    if args.check:
+        try:
+            env_skills, env_src = load_env_skills(ROOT)
+        except ValueError as exc:
+            print(f"install-skills: {exc}", file=sys.stderr)
+            return 2
+        # --check --project-root <host>: compare the .claude/.agents mirrors in the given
+        # root against the canon ROOT (including the portable workflow/ layout where
+        # install-skills lives in <host>/workflow/scripts). Without the flag in the
+        # workflow/ layout, mirrors are searched in the canon parent automatically.
+        mirror_root = args.project_root or args.target
+        if mirror_root is not None:
+            mirror_root = mirror_root.resolve()
+        elif ROOT.name == "workflow" and ((ROOT.parent / ".claude").is_dir() or (ROOT.parent / ".agents").is_dir()):
+            mirror_root = ROOT.parent
+        if mirror_root is not None and mirror_root != ROOT:
+            errs = check_self_sync(
+                mirror_root,
+                frozenset(env_skills),
+                canon_root=ROOT,
+                fix_hint=f"python3 scripts/install-skills --project-root {mirror_root}",
+            )
+        else:
+            errs = check_self_sync(ROOT, frozenset(env_skills))
+        if errs:
+            print("install-skills CHECK FAILED:", file=sys.stderr)
+            for e in errs:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+        roles, skills = canonical_sources(ROOT)
+        scope = f" target={mirror_root}" if mirror_root is not None and mirror_root != ROOT else ""
+        print(f"install-skills OK: synced {len(roles)} roles (.claude/agents) and {len(skills)} skills (.claude/skills + .agents/skills){scope}")
+        print(
+            f"  env_skills={len(env_skills)} ({env_src}): files in .claude/skills and .agents/skills outside the canon"
+            " are classified by skill directory name — declared in env_skills project.json = protected (OK),"
+            " the rest = stale mirror/junk (a --check error, cleaned by a run without --force)"
+        )
+        return 0
+
+    roles, skills = canonical_sources(ROOT)
+    chosen_target = args.project_root or args.target
+    target = chosen_target.resolve() if chosen_target else ROOT
+    is_self = target == ROOT
+
+    env_skills: list[str] = []
+    if is_self:
+        try:
+            env_skills, _ = load_env_skills(ROOT)
+        except ValueError as exc:
+            print(f"install-skills: {exc}", file=sys.stderr)
+            return 2
+
+    if not target.exists() and not args.dry_run:
+        target.mkdir(parents=True, exist_ok=True)
+
+    mapping = expected_native_map(roles, skills)
+    if not is_self and args.with_harness:
+        mapping.update(expected_harness_map(roles, skills, ROOT))
+
+    rc, messages = sync_into_target(
+        target,
+        mapping,
+        is_self=is_self,
+        force=args.force,
+        dry_run=args.dry_run,
+        env_skills=frozenset(env_skills),
+        prune_env_skills=frozenset(args.prune_env_skill),
+    )
+    if rc != 0:
+        print("install-skills ABORTED (no overwriting of foreign edits):", file=sys.stderr)
+        for m in messages:
+            print(f"  - {m}", file=sys.stderr)
+        return rc
+
+    created_or_updated = [m for m in messages if not m.startswith("UNCHANGED")]
+    mode_label = "DRY-RUN" if args.dry_run else "SYNCED"
+    print(
+        f"install-skills {mode_label}: target={target} | roles={len(roles)} | skills={len(skills)} "
+        f"| changed={len(created_or_updated)} | total_files={len(mapping)}"
+    )
+    if args.dry_run:
+        for m in messages:
+            print(f"  {m}")
+    else:
+        # List removals and protected env_skills in every mode (not only --dry-run)
+        for m in messages:
+            if m.startswith(("REMOVE", "KEEP")):
+                print(f"  {m}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
