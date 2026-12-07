@@ -373,4 +373,4 @@ Harness is a **project overlay** on the canon (ADR-0003), not a replacement for 
    Task Card / CONTEXT_PACK (the `Agent rules` field), not in full by default.
 
 ---
-Version 4.2 · 2026-12-07
+Version 0.1.0 · 2026-12-07

@@ -12,4 +12,4 @@
 - size:S — Fast-Track, one wave, no pre-code gate. size:M/L — full collegium, two waves.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

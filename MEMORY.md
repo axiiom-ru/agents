@@ -37,4 +37,4 @@ See [ARCHIVE-MAP.md](docs/ARCHIVE-MAP.md): canon archive, memory archive,
 issue journal, superseded decisions.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

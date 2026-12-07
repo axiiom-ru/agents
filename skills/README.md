@@ -56,4 +56,4 @@ Issued when the task runs on the harness contour (HARNESS.md, stages 0–6).
 - Mirrors: generated. Never edit .claude/ or .agents/ by hand.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

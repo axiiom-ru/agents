@@ -50,4 +50,4 @@ First line of a comment, verbatim. Dictionary is single: `schema/bus.json`. Mark
 - A comment without a signature line is not a bus message.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

@@ -6,4 +6,4 @@
 - Boundaries: no writes in review mode. "Should work" without your own run = automatic return. Unverifiable claim — dropped or turned into a question, not a rejection.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

@@ -24,4 +24,4 @@ One wave. No pre-code gate. Fresh executor: mini-audit + fix + `scripts/prefligh
 Nobody approves their own commit. Ever.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

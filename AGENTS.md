@@ -49,4 +49,4 @@ defines them at adoption time.
 - Silence >30 minutes — compress your context and re-check the board first.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

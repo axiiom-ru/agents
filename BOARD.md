@@ -11,4 +11,4 @@ The board is the only accounting. No card — no work, no review, no deploy.
 - Closed issue keeps no active status labels, no `to:*`.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

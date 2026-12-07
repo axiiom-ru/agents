@@ -32,4 +32,4 @@ Handoff is mandatory at session end and at compression: docs/templates/HANDOFF.t
 - Report to the owner only when a decision is needed. Otherwise the board speaks.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

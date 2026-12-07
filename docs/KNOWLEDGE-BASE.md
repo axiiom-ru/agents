@@ -41,4 +41,4 @@ Full table and contract: BUS.md. Dictionary: `schema/bus.json` (21 markers). Mar
 Exit codes: 0 signal/claim · 1 timeout · 2 args/access · 3 busy. Poll 60–120 s.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

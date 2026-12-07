@@ -6,4 +6,4 @@
 - Boundaries: no writes. Minimum two real options. Unverified sources marked, never presented as fact. Unclosed criterion — stop, ask the coordinator.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07

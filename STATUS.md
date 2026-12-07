@@ -7,4 +7,4 @@
 - Next stage: reference docs — this batch.
 
 ---
-Version 1.0 · 2026-12-07
+Version 0.1.0 · 2026-12-07
