@@ -15,7 +15,7 @@
 
 ## Куда идти (три направления)
 
-1. **РЕГЛАМЕНТЫ** — цикл задачи: WORKFLOW.md; права и границы: PROTOCOL.md;
+1. **РЕГЛАМЕНТЫ** — цикл задачи: [WORKFLOW.md](./WORKFLOW.md); права и границы: PROTOCOL.md;
    правила ролей: docs/AGENT-RULES.md, docs/COORDINATOR-RULES.md;
    словарь меток: docs/KNOWLEDGE-BASE.md + schema/bus.json
 2. **УПРЯЖЬ** — контур harness v4.2: docs/harness/AGENT-HARNESS.md;
@@ -25,7 +25,7 @@
 
 ## Первые пять минут
 
-1. Прочитай этот файл и STATUS.md — где мир сейчас.
+1. Прочитай этот файл и [WORKFLOW.md](./WORKFLOW.md) — как жить и работать.
 2. Возьми карточку своей роли в agents/.
 3. Найди задачу: issue со `status:ready` и твоим `to:*`. Нет — спроси координатора.
 4. Работай в ветке поставки, сдай с письмом DELIVERED (формат — docs/MAIL.md).
