@@ -1,15 +1,17 @@
-# agents/ — roles
+# agents — role contexts
 
-| Role | Duty |
-|---|---|
-| [auditor](./auditor.md) | Read-only map of the radius: files, invariants, break points. No code. |
-| [researcher](./researcher.md) | Real options + exact spec. No invented alternatives. |
-| [executor](./executor.md) | Fresh subagent writes the diff. Nothing else. |
-| [reviewer](./reviewer.md) | Non-author verification. No trust in words, only in runs. |
+Subagents are not personas. Each one is an isolated context with a narrow job:
+fresh memory, one card, one radius. The coordinator is the only node holding the
+full picture — never delegate the map.
 
-- Collegium protocol and Fast-Track: agents/collegium.md §3 — single source. Do not redefine elsewhere.
-- The coordinator spawns subagents: `scripts/spawn-pack`. Role card + skills + CONTEXT_PACK. No pack — no start.
-- size:S — Fast-Track, one wave, no pre-code gate. size:M/L — full collegium, two waves.
+| Context | Reads | Produces |
+|---|---|---|
+| [auditor](./auditor.md) | card, canon, target tree | findings with path:line evidence |
+| [researcher](./researcher.md) | question, sources | decision inputs, gap matrix |
+| [executor](./executor.md) | brief, radius, skills | exact diff + delivery letter |
+| [reviewer](./reviewer.md) | diff, gates | non-author verdict |
 
----
-Version 0.1.0 · 2026-12-07
+Subagents are strongest at review, research, verification — not at coding in the
+dark: the executor writes inside the parent flow, never solo in the void.
+Spawn: coordinator only, `scripts/spawn-pack`. Colleague protocol:
+[collegium.md](./collegium.md) §3 — single source of Fast-Track.
