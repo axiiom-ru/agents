@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# .githooks/pre-push — страж репозитория (решение владельца 15.11, #170).
-# 1) ЗАМОК: любой пуш запрещён, пока владелец не снял замок (scripts/guard --unlock).
-# 2) Прямые пуши в main запрещены всегда (инцидент #41, ADR-0002).
-# Установка: python3 scripts/preflight --install-hooks  (git config core.hooksPath .githooks)
+# .githooks/pre-push — the repository guard.
+# 1) LOCK: any push is forbidden until the owner releases it (scripts/guard --unlock).
+# 2) Direct pushes to main are forbidden always.
+# Install: python3 scripts/preflight --install-hooks  (git config core.hooksPath .githooks)
 set -euo pipefail
 
 REMOTE_NAME="${1:-origin}"
@@ -11,10 +11,10 @@ REMOTE_URL="${2:-}"
 if ! python3 "$(dirname "$0")/../scripts/guard" --is-open >/dev/null 2>&1; then
   cat >&2 <<EOF
 🔒 REPO LOCK: pushes are forbidden — writes happen only on the owner's word.
-   Репозиторий: ${REMOTE_URL:-$REMOTE_NAME}
+   Repository: ${REMOTE_URL:-$REMOTE_NAME}
 
    The owner releases the lock:  python3 scripts/guard --unlock "<phrase>"
-   Состояние:               python3 scripts/guard --status
+   State:                   python3 scripts/guard --status
    Lock violation is an incident (PROTOCOL: a case becomes a written rule).
 EOF
   exit 1
@@ -24,14 +24,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "${remote_ref:-}" ] && continue
   if [ "$remote_ref" = "refs/heads/main" ] || [ "$remote_ref" = "refs/heads/master" ]; then
     cat >&2 <<EOF
-⛔ ЗАБЛОКИРОВАНО (.githooks/pre-push): прямой пуш в ${remote_ref#refs/heads/} запрещён!
-   Репозиторий: ${REMOTE_URL:-$REMOTE_NAME}
-   Локальная ссылка: $local_ref (${local_sha:0:7}) -> $remote_ref
+⛔ BLOCKED (.githooks/pre-push): a direct push to ${remote_ref#refs/heads/} is forbidden!
+   Repository: ${REMOTE_URL:-$REMOTE_NAME}
+   Local ref: $local_ref (${local_sha:0:7}) -> $remote_ref
 
-   Обязательный цикл канона (инцидент #41 / ADR-0002):
-   1) Рабочая ветка от свежего origin/main (work/<issue>-<slug> или ветка контура исполнителя)
+   Mandatory canon cycle:
+   1) A work branch from fresh origin/main (work/<issue>-<slug>)
    2) python3 scripts/preflight
-   3) Пуш своей ветки -> PR -> независимое ревью не-автором -> письмо с диапазоном
+   3) Push your branch -> PR -> independent non-author review -> a letter with the range
 EOF
     exit 1
   fi

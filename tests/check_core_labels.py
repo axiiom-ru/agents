@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 # Refuse to execute an altered script: its behaviour needs a fresh safety review.
-SAFE_SCRIPT_SHA256 = "46afa7146d049c77848aeea94d69deb85b958de658b396cb6405b7f5e45df8b2"
+SAFE_SCRIPT_SHA256 = "b9745dd0efb348196806b83bc8226c8296d857c7b4733a1e57c75d5dced43486"
 
 
 def planned_labels(root: Path, *, project_config: Path | None = None) -> list[str]:

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""preflight — единая предполётная проверка исполнителя, ревьювера и CI (ADR-0002, ADR-0003).
+"""preflight — the single pre-push check for executor, reviewer, and CI.
 
-Проверяет за один запуск (как при установке канона в корень, так и в подкаталог `workflow/`):
-1) что работа не ведётся прямо на ветке main (кроме режима --ci-main в GitHub Actions)
-   и что префикс ветки входит в branch_prefixes project.json (префикс-гейт, issue #88);
-2) отсутствие конфликтных маркеров и хвостовых пробелов (git diff --check);
-3) синтаксис bash -n всех shell-скриптов и git-хуков;
-4) синхронность единого словаря schema/bus.json (46 базовых labels + проектный оверлей
-   project.json + 21 маркер) со скриптами и доками, лимит AGENTS.md <= 60 строк,
-   карточки agents/* и skills/*, чистоту живого канона от зашитых имён (Purity & Portability
-   Gate), 0 битых локальных ссылок и отсутствие автозакрывающих ключевых слов в шаблонах;
-5) соблюдение разрешённого радиуса файлов (--allow path1,path2);
-6) слой памяти (docs/MEMORY.md): scripts/memory-lint с единым резолвом корня
-   (--root > ZCODE_MEMORY_ROOT > memory_root > memory_base+slug оверлея;
-   без настройки — честное memory=off);
-7) прогон автотестов (полный или --quick без долгих sleep-тестов wait-signal).
+One run checks (canon in the repo root or a workflow/ subdirectory alike):
+1) work is not happening directly on main (except --ci-main in GitHub Actions)
+   and the branch prefix is in project.json branch_prefixes (prefix gate);
+2) no conflict markers, no trailing whitespace (git diff --check);
+3) bash -n of all shell scripts and git hooks;
+4) the single dictionary schema/bus.json (46 core labels + the project overlay
+   project.json + 21 markers) is in sync with scripts and docs; AGENTS.md <= 60
+   lines; agents/* role cards and skills/*; live-canon sterility (Purity &
+   Portability Gate); 0 broken local links; no autoclose keywords in templates;
+5) the allowed file radius (--allow path1,path2);
+6) the memory layer: scripts/memory-lint with the fixed root resolve
+   (--root > ZCODE_MEMORY_ROOT > memory_root > overlay memory_base+slug;
+   unconfigured — an honest memory=off);
+7) unit tests (full, or --quick without the long wait-signal sleep tests).
 
-Печатает верифицированную квитанцию Proof-of-Work для вставки в письмо поставки.
+Prints a verified Proof-of-Work receipt for the delivery letter.
 """
 from __future__ import annotations
 
@@ -32,10 +32,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CLOSING_RE = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#", re.I)
 
-# Метрика «какой канон»: fingerprint ключевых файлов живого канона в квитанции.
-# Координатор видит, против какой версии канона работал агент (измеримость
-# вместо ощущений). Состав — точка входа, контракт, единый источник Fast-Track
-# и машинный словарь; sha7 — как в каноне (VERDICT на sha7).
+# "Which canon" metric: fingerprint of key live-canon files inside the receipt.
+# The coordinator sees which canon version the agent worked against (measurable,
+# not a feeling). Composition: the entry point, the lifecycle contract, the single
+# Fast-Track source, and the machine dictionary; sha7 as in the canon.
 CANON_FINGERPRINT_FILES = (
     "AGENTS.md",
     "PROTOCOL.md",
@@ -46,7 +46,7 @@ CANON_FINGERPRINT_FILES = (
 
 
 def canon_fingerprint(root: Path = ROOT) -> str:
-    """sha7 по ключевым файлам канона (рабочее дерево, как проверяет гейт)."""
+    """sha7 over the key canon files (working tree, as the gate checks it)."""
     digest = hashlib.sha256()
     for rel in CANON_FINGERPRINT_FILES:
         path = root / rel
@@ -55,9 +55,8 @@ def canon_fingerprint(root: Path = ROOT) -> str:
     return digest.hexdigest()[:7]
 
 
-# Дедупликация (пилоты Fast-Track и REVIEWER_KICK): единый источник + указатели.
-# Гард от регресса — маркеры канона и указатели обязаны существовать, иначе
-# полные определения вернутся в дубли и придётся переделывать.
+# Deduplication: single sources + pointers. Regression guard: the canon markers
+# and pointers must exist, or the full definitions return as duplicates.
 DEDUP_GUARD = (
     ("agents/collegium.md", "single source"),
     ("skills/adversarial-review/SKILL.md", "Single source of REVIEWER_KICK"),
@@ -71,16 +70,16 @@ DEDUP_GUARD = (
 
 
 def check_dedup_guard(root: Path = ROOT) -> list[str]:
-    """Чистая функция: нарушения дедуп-гарда (пусто = дедупликация цела)."""
+    """Pure function: dedup-guard violations (empty = dedup intact)."""
     errors: list[str] = []
     for rel, needle in DEDUP_GUARD:
         path = root / rel
         if not path.is_file():
-            errors.append(f"дедуп-гард: отсутствует {rel}")
+            errors.append(f"dedup guard: missing {rel}")
         elif needle not in path.read_text(encoding="utf-8"):
             errors.append(
-                f"дедуп-гард: {rel} потерял маркер/указатель «{needle}» "
-                "(единый источник дедупликации)"
+                f"dedup guard: {rel} lost the marker/pointer \"{needle}\" "
+                "(single source of deduplication)"
             )
     return errors
 
@@ -99,7 +98,7 @@ def detect_git_toplevel() -> Path:
 def install_hooks() -> str:
     hooks_dir = ROOT / ".githooks"
     if not (hooks_dir / "pre-push").is_file():
-        raise RuntimeError("не найден .githooks/pre-push")
+        raise RuntimeError(".githooks/pre-push not found")
     for script in [
         hooks_dir / "pre-push",
         ROOT / "scripts" / "wait-signal",
@@ -124,13 +123,13 @@ def install_hooks() -> str:
     return hooks_rel
 
 
-# Префиксы форм, которыми create-labels.sh мог снабжать описания; срезаются при
-# сверке описаний (см. label_description_diffs, шаг 2a).
-LABEL_DESCRIPTION_PREFIXES = ("статус:", "тип:", "флаг:", "размер s:", "размер m:", "размер l:")
+# Form prefixes create-labels.sh might have prepended to descriptions; stripped
+# during description comparison (see label_description_diffs, step 2a).
+LABEL_DESCRIPTION_PREFIXES = ("status:", "type:", "flag:", "size s:", "size m:", "size l:")
 
 
 def normalize_label_description(text: str) -> str:
-    """Нормализовать описание метки: срезать префикс формы, схлопнуть пробелы, lower."""
+    """Normalize a label description: strip a form prefix, collapse spaces, lowercase."""
     lowered = text.strip().lower()
     for prefix in LABEL_DESCRIPTION_PREFIXES:
         if lowered.startswith(prefix):
@@ -140,20 +139,19 @@ def normalize_label_description(text: str) -> str:
 
 
 def label_description_diffs(schema_descriptions: dict[str, str], script_specs: dict[str, str]) -> list[str]:
-    """Сверка описаний меток schema/bus.json vs create-labels.sh (issue #86 / H1).
+    """Compare label descriptions schema/bus.json vs create-labels.sh.
 
-    Правило нормализации: описание в скрипте может нести префикс формы
-    («Статус:», «Тип:», «Флаг:», «Размер S/M/L:») — префиксы срезаются с обеих
-    сторон (без учёта регистра), пробелы схлопываются. После нормализации
-    совпадением считается точное равенство ЛИБО вхождение описания bus.json
-    в описание скрипта как подстроки (допускает содержательные дополнения
-    в скрипте, но не подмену смысла). Иное расхождение — запись в diff.
+    Normalization rule: the script description may carry a form prefix — stripped
+    from both sides (case-insensitive), spaces collapsed. After normalization a
+    match is exact equality OR the bus.json description appearing as a substring
+    of the script description (meaningful additions allowed; meaning substitution
+    is not). Any other divergence goes into the diff.
     """
     diffs: list[str] = []
     for name, bus_description in schema_descriptions.items():
         script_description = script_specs.get(name)
         if script_description is None:
-            continue  # отсутствие имени уже поймано сверкой множеств имён
+            continue  # a missing name is already caught by the name-set comparison
         norm_bus = normalize_label_description(bus_description)
         norm_script = normalize_label_description(script_description)
         if norm_bus != norm_script and norm_bus not in norm_script:
@@ -166,27 +164,27 @@ def check_schema_and_canon() -> tuple[list[str], list[str]]:
     warnings: list[str] = []
     schema_path = ROOT / "schema" / "bus.json"
     if not schema_path.is_file():
-        return ["отсутствует schema/bus.json"]
+        return ["schema/bus.json is missing"]
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     git_top = detect_git_toplevel()
 
-    # 1. Корневой AGENTS.md канона <= 60 строк
+    # 1. Root AGENTS.md of the canon <= 60 lines
     agents_root = ROOT / "AGENTS.md"
     if not agents_root.is_file():
-        errors.append("отсутствует AGENTS.md канона")
+        errors.append("the canon AGENTS.md is missing")
     else:
         line_count = len(agents_root.read_text(encoding="utf-8").splitlines())
         if line_count > 60:
-            errors.append(f"AGENTS.md превысил лимит 60 строк: сейчас {line_count}")
+            errors.append(f"AGENTS.md exceeded the 60-line limit: now {line_count}")
 
-    # 2. 46 базовых labels ядра + опциональный ростер project.json == planned_labels(create-labels.sh)
+    # 2. 46 core labels + the optional project.json roster == planned_labels(create-labels.sh)
     schema_labels = [
         entry["name"]
         for group in schema["label_groups"].values()
         for entry in group["values"]
     ]
     if len(schema_labels) != 46 or len(set(schema_labels)) != 46:
-        errors.append(f"schema/bus.json должен содержать 46 уникальных базовых label ядра, сейчас {len(schema_labels)}")
+        errors.append(f"schema/bus.json must hold 46 unique core labels; now {len(schema_labels)}")
 
     if str(ROOT / "scripts") not in sys.path:
         sys.path.insert(0, str(ROOT / "scripts"))
@@ -199,7 +197,7 @@ def check_schema_and_canon() -> tuple[list[str], list[str]]:
     try:
         overlay = load_overlay(ROOT)
     except ValueError as exc:
-        errors.append(f"некорректный project.json: {exc}")
+        errors.append(f"invalid project.json: {exc}")
         overlay = {"loaded": False, "roster": []}
 
     expected_script_labels = set(schema_labels) | {item["name"] for item in overlay_labels(overlay)}
@@ -207,9 +205,9 @@ def check_schema_and_canon() -> tuple[list[str], list[str]]:
     if expected_script_labels != set(script_labels):
         diff1 = sorted(expected_script_labels - set(script_labels))
         diff2 = sorted(set(script_labels) - expected_script_labels)
-        errors.append(f"рассинхрон labels (schema/bus.json + project.json) vs create-labels.sh: +{diff1} -{diff2}")
+        errors.append(f"label drift (schema/bus.json + project.json) vs create-labels.sh: +{diff1} -{diff2}")
 
-    # 2a. Сверка описаний planned_labels vs schema/bus.json (issue #86 / H1).
+    # 2a. Compare planned_labels descriptions vs schema/bus.json.
     schema_descriptions = {
         entry["name"]: entry["description"]
         for group in schema["label_groups"].values()
@@ -219,32 +217,32 @@ def check_schema_and_canon() -> tuple[list[str], list[str]]:
     description_diffs = label_description_diffs(schema_descriptions, script_specs)
     if description_diffs:
         errors.append(
-            "рассинхрон описаний labels schema/bus.json vs create-labels.sh: " + "; ".join(description_diffs)
+            "label description drift schema/bus.json vs create-labels.sh: " + "; ".join(description_diffs)
         )
 
-    # 3. 21 маркер в schema/bus.json присутствует в BUS.md (единственная полная
-    # человеческая таблица маркеров) и в docs/KNOWLEDGE-BASE.md (строка-состав словаря
-    # в указателе §5 — машинная сверка без дублирования семантики; сам указатель
-    # сторожит дедуп-гард ниже).
+    # 3. The 21 markers of schema/bus.json appear in BUS.md (the only full human
+    # marker table) and in docs/KNOWLEDGE-BASE.md (the dictionary-composition pointer
+    # line — machine-checked without duplicating semantics; the pointer itself is
+    # guarded by the dedup guard below).
     markers = schema.get("markers", [])
     if len(markers) != 21:
-        errors.append(f"schema/bus.json должен содержать 21 маркер шины, сейчас {len(markers)}")
+        errors.append(f"schema/bus.json must hold 21 bus markers; now {len(markers)}")
     bus_md = (ROOT / "BUS.md").read_text(encoding="utf-8")
     kb_md = (ROOT / "docs" / "KNOWLEDGE-BASE.md").read_text(encoding="utf-8")
     for m in markers:
         prefix = m["prefix"]
         if prefix not in bus_md:
-            errors.append(f"маркер '{prefix}' из schema/bus.json отсутствует в BUS.md")
+            errors.append(f"marker '{prefix}' of schema/bus.json is absent from BUS.md")
         elif f"{prefix} #N" not in bus_md:
             errors.append(
-                f"шаблон первой строки '{prefix} #N — …' отсутствует в таблице маркеров BUS.md "
-                "(таблица — единственный носитель шаблонов первых строк)"
+                f"the first-line template '{prefix} #N' is absent from the BUS.md marker table "
+                "(the table is the only carrier of first-line templates)"
             )
         if prefix not in kb_md:
-            errors.append(f"маркер '{prefix}' из schema/bus.json отсутствует в docs/KNOWLEDGE-BASE.md")
-    # Анти-возврат дедупликации словаря: полная таблица маркеров не должна
-    # возвращаться в KNOWLEDGE_BASE (единый источник — BUS.md + schema/bus.json;
-    # в KNOWLEDGE_BASE §5 остаётся только таблица ожиданий и указатель).
+            errors.append(f"marker '{prefix}' of schema/bus.json is absent from docs/KNOWLEDGE-BASE.md")
+    # Anti-return dedup of the dictionary: the full marker table must not come back
+    # into KNOWLEDGE-BASE (single source: BUS.md + schema/bus.json; KNOWLEDGE-BASE
+    # keeps only the pointer).
     kb_legacy_markers = (
         "| Marker | Who publishes |",
         "full marker table",
@@ -252,31 +250,31 @@ def check_schema_and_canon() -> tuple[list[str], list[str]]:
     for needle in kb_legacy_markers:
         if needle in kb_md:
             errors.append(
-                f"дедуп-гард: полная таблица маркеров вернулась в docs/KNOWLEDGE-BASE.md "
-                f"(маркер возврата: «{needle}») — словарь живёт в BUS.md + schema/bus.json"
+                f"dedup guard: the full marker table returned into docs/KNOWLEDGE-BASE.md "
+                f"(return marker: {needle}) — the dictionary lives in BUS.md + schema/bus.json"
             )
             break
 
-    # 4. Роли agents/* и навыки skills/*; зеркала .claude/.agents сверяются только когда существуют
-    # (стерильное ядро зеркал не носит — раскатка по оверлею при внедрении)
+    # 4. Roles agents/* and skills skills/*; mirrors .claude/.agents are compared only
+    # when they exist (the sterile core ships none; roll-out per overlay at adoption)
     for role, rcfg in schema.get("subagent_roles", {}).items():
         p = ROOT / rcfg["prompt"]
         if not p.is_file():
-            errors.append(f"не найдена карточка роли {role}: {rcfg['prompt']}")
+            errors.append(f"role card not found {role}: {rcfg['prompt']}")
         for sk in rcfg.get("default_skills", []):
             sp = ROOT / "skills" / sk / "SKILL.md"
             if not sp.is_file():
-                errors.append(f"не найден дефолтный навык '{sk}' роли {role}: skills/{sk}/SKILL.md")
+                errors.append(f"default skill '{sk}' of role {role} not found: skills/{sk}/SKILL.md")
 
     if (ROOT / ".claude").is_dir() or (ROOT / ".agents").is_dir():
         sync_res = run([sys.executable, str(ROOT / "scripts" / "install-skills"), "--check"], check=False)
         if sync_res.returncode != 0:
-            errors.append(f"рассинхрон нативных папок CLI (.claude/.agents): {sync_res.stderr.strip() or sync_res.stdout.strip()}")
+            errors.append(f"native CLI folder drift (.claude/.agents): {sync_res.stderr.strip() or sync_res.stdout.strip()}")
 
-    # 4a. Дедуп-гард: единые источники Fast-Track и REVIEWER_KICK + указатели.
+    # 4a. Dedup guard: single sources of Fast-Track and REVIEWER_KICK + pointers.
     errors.extend(check_dedup_guard(ROOT))
 
-    # 5. Запрет автозакрытия issue в активных шаблонах, регламентах, ролях и навыках
+    # 5. No issue autoclose keywords in live templates, rules, roles, and skills
     task_form = ROOT / ".github" / "ISSUE_TEMPLATE" / "task.yml"
     if not task_form.is_file() and (git_top / ".github" / "ISSUE_TEMPLATE" / "task.yml").is_file():
         task_form = git_top / ".github" / "ISSUE_TEMPLATE" / "task.yml"
@@ -286,9 +284,9 @@ def check_schema_and_canon() -> tuple[list[str], list[str]]:
         ROOT / "docs" / "AGENT-RULES.md",
         ROOT / "docs" / "COORDINATOR-RULES.md",
         ROOT / "docs" / "harness" / "PROJECTS-BLUEPRINT.md",
-        # Рабочие образцы поставки тоже охраняются от автозакрывающих слов (issue #83, M-02).
+        # Working delivery samples are guarded against autoclose words too.
         ROOT / "docs" / "EXAMPLES.md",
-        # ADOPTION.md — наследник §5 спецификации сборки (чек-лист проектного слоя), #187.
+        # ADOPTION.md — the adoption checklist heir.
         ROOT / "docs" / "ADOPTION.md",
         ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md",
         *sorted((ROOT / "agents").glob("*.md")),
@@ -300,44 +298,57 @@ def check_schema_and_canon() -> tuple[list[str], list[str]]:
                 rel_gp = gp.relative_to(ROOT)
             except ValueError:
                 rel_gp = gp.relative_to(git_top)
-            errors.append(f"найдено автозакрывающее ключевое слово (Closes/Fixes/Resolves #) в {rel_gp}")
+            errors.append(f"autoclose keyword found (Closes/Fixes/Resolves #) in {rel_gp}")
 
-    # 6. Purity & Portability Gate (regression.py): ссылки, формы, незаявленные метки и чистота от зашитых имён.
-    # Никаких молчаливых fallback (issue #79, H-03): если гейт упал — это failure,
-    # если часть проверки пропущена (нет PyYAML для YAML-форм) — явный warning.
+    # 6. Purity & Portability Gate (regression.py): links, forms, undeclared labels, sterility.
+    # No silent fallbacks: a failed gate is a failure; a skipped part (no PyYAML for
+    # the YAML forms) is an explicit warning.
     try:
         from regression import default_expected_labels, inventory  # type: ignore
 
         inv = inventory(ROOT, default_expected_labels(ROOT))
-    except Exception as exc:  # гейт обязан падать громко, а не деградировать молча
-        errors.append(f"Purity & Portability Gate не выполнился: {exc!r}")
+    except Exception as exc:  # the gate must fail loudly, never degrade silently
+        errors.append(f"Purity & Portability Gate did not run: {exc!r}")
     else:
         if inv["broken_links"]:
-            errors.append(f"битые локальные ссылки ({len(inv['broken_links'])}): {inv['broken_links'][:3]}")
+            errors.append(f"broken local links ({len(inv['broken_links'])}): {inv['broken_links'][:3]}")
         if inv["form_errors"]:
-            errors.append(f"ошибки YAML-форм issues: {inv['form_errors']}")
+            errors.append(f"issue YAML form errors: {inv['form_errors']}")
         if inv.get("forms_skipped"):
-            warnings.append(f"Гейт Чистоты: проверка YAML-форм пропущена — {inv['forms_skipped'][0]}")
+            warnings.append(f"Purity gate: YAML form check skipped — {inv['forms_skipped'][0]}")
         if inv["purity_violations"]:
             sample = [f"{v['file']}:{v['line']}[{v['token']}]" for v in inv["purity_violations"][:5]]
-            errors.append(f"зашитые частные имена в живом каноне ({len(inv['purity_violations'])}): {', '.join(sample)}")
+            errors.append(f"banned names in the live canon ({len(inv['purity_violations'])}): {', '.join(sample)}")
         if inv["missing_labels"]:
-            errors.append(f"незаявленные префиксные метки вне schema/bus.json и project.json: {sorted(inv['missing_labels'].keys())}")
+            errors.append(f"undeclared prefixed labels outside schema/bus.json and project.json: {sorted(inv['missing_labels'].keys())}")
         if inv["mirror_errors"]:
-            errors.append(f"рассинхрон зеркал (.claude/.agents): {inv['mirror_errors'][:3]}")
+            errors.append(f"mirror drift (.claude/.agents): {inv['mirror_errors'][:3]}")
 
     return errors, warnings
 
 
 AGENT_NAME_RE = re.compile(r"^agent[-/]\w")
-# Noreply-адреса аккаунта владельца собираются из фрагментов (как _DENY_FRAGMENTS
-# в tests/regression.py): Purity-гейт запрещает зашивать имя аккаунта литералом.
-OWNER_EMAILS = {
-    "bestdeejay@gmail.com",
-    "bestdeejay" + "-" + "design@users.noreply.github.com",
-    "243793979+" + "bestdeejay" + "-" + "design@users.noreply.github.com",
-}
-OWNER_NAMES = {"Sergey Kuzyukov"}
+
+
+def load_overlay_safe() -> dict:
+    try:
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        from project_overlay import load_overlay  # type: ignore
+
+        return load_overlay(ROOT)
+    except Exception:
+        return {}
+
+
+def owner_identities() -> tuple[set[str], set[str]]:
+    """Owner emails/names live in the project overlay (owner_identities /
+    owner_names), never in this code: the public core ships placeholders, an
+    adopter puts the real ones into their private overlay."""
+    overlay = load_overlay_safe()
+    emails = {str(e).strip().lower() for e in (overlay.get("owner_identities") or []) if str(e).strip()}
+    names = {str(n).strip() for n in (overlay.get("owner_names") or []) if str(n).strip()}
+    return emails, names
 
 
 AGENTS_DIR = "agents/"
@@ -356,6 +367,7 @@ def check_agent_identity(base_commit: str, cwd: Path = ROOT) -> tuple[list[str],
     """
     errors: list[str] = []
     warnings: list[str] = []
+    owner_emails, owner_names = owner_identities()
     log = run(
         ["git", "log", f"{base_commit}..HEAD", "--format=%H%x00%an%x00%ae"],
         check=False, cwd=cwd,
@@ -372,7 +384,7 @@ def check_agent_identity(base_commit: str, cwd: Path = ROOT) -> tuple[list[str],
         if len(parts) != 3:
             continue
         sha, name, email = parts[0], parts[1], parts[2]
-        is_owner = email in OWNER_EMAILS or name in OWNER_NAMES
+        is_owner = email.lower() in owner_emails or name in owner_names
         if agents_changed and not (name in AGENTS_AUTHORS or is_owner):
             errors.append(
                 f"commit {sha[:7]} touches agents/ under '{name} <{email}>': "
@@ -398,7 +410,7 @@ def check_agent_identity(base_commit: str, cwd: Path = ROOT) -> tuple[list[str],
 
 
 def check_memory_layer() -> tuple[str, list[str]]:
-    """Память: code 3 — off только когда memory явно необязательна."""
+    """Memory: code 3 is "off" only when memory is explicitly optional."""
     try:
         if str(ROOT / "scripts") not in sys.path:
             sys.path.insert(0, str(ROOT / "scripts"))
@@ -417,21 +429,21 @@ def check_memory_layer() -> tuple[str, list[str]]:
     if not details:
         details = [f"exit {res.returncode}"]
     if res.returncode == 3:
-        details.insert(0, "memory_required=true, но MEMORY_ROOT не настроен (code 3 запрещён)")
+        details.insert(0, "memory_required=true but MEMORY_ROOT is not configured (code 3 is forbidden)")
     return "FAIL", [f"memory-lint: {d}" for d in details[:10]]
 
 
 def run_project_regress() -> tuple[str, list[str], list[str]]:
-    """Запустить полный machine-readable список regress из project.json."""
+    """Run the full machine-readable regress list from project.json."""
     try:
         if str(ROOT / "scripts") not in sys.path:
             sys.path.insert(0, str(ROOT / "scripts"))
         from project_overlay import load_overlay  # type: ignore
         commands = load_overlay(ROOT).get("regress", [])
     except Exception as exc:
-        return "FAIL", [f"не удалось прочитать regress из project.json: {exc}"], []
+        return "FAIL", [f"failed to read regress from project.json: {exc}"], []
     if not commands:
-        return "FAIL", ["project.json: поле regress пусто; канонический список проверок не задан"], []
+        return "FAIL", ["project.json: the regress field is empty; no canonical check list"], []
 
     failures: list[str] = []
     warnings: list[str] = []
@@ -456,32 +468,32 @@ def _positive_issue_number(text: str) -> int:
     try:
         number = int(text.removeprefix("#"))
     except ValueError:
-        raise argparse.ArgumentTypeError("ожидается номер issue для документированного override")
+        raise argparse.ArgumentTypeError("expected an issue number for a documented override")
     if number <= 0:
-        raise argparse.ArgumentTypeError("номер issue должен быть положительным")
+        raise argparse.ArgumentTypeError("the issue number must be positive")
     return number
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--install-hooks", action="store_true", help="Установить git config core.hooksPath и права +x")
-    parser.add_argument("--ci-main", action="store_true", help="Разрешить запуск на ветке main (для GitHub Actions CI)")
-    parser.add_argument("--quick", action="store_true", help="Быстрый прогон без длительных sleep-тестов wait-signal")
-    parser.add_argument("--skip-tests", action="store_true", help="Проверить только гигиену/схемы/скрипты без unittest (Гейт Чистоты всё равно выполняется)")
-    parser.add_argument("--skip-purity", action="store_true", help="Явно пропустить Гейт Чистоты (квитанция честно печатает PURITY: SKIPPED (явно), а не purity=ok)")
-    parser.add_argument("--allow", default="", help="Разрешённые префиксы путей через запятую (контроль радиуса)")
-    parser.add_argument("--base", default="origin/main", help="Базовая ветка для проверки merge-base и радиуса")
+    parser.add_argument("--install-hooks", action="store_true", help="Set git config core.hooksPath and +x rights")
+    parser.add_argument("--ci-main", action="store_true", help="Allow running on the main branch (for GitHub Actions CI)")
+    parser.add_argument("--quick", action="store_true", help="Fast run without the long wait-signal sleep tests")
+    parser.add_argument("--skip-tests", action="store_true", help="Hygiene/schema/scripts only, no unittest (the purity gate still runs)")
+    parser.add_argument("--skip-purity", action="store_true", help="Skip the purity gate explicitly (the receipt prints PURITY: SKIPPED (explicit), never purity=ok)")
+    parser.add_argument("--allow", default="", help="Allowed path prefixes, comma-separated (radius control)")
+    parser.add_argument("--base", default="origin/main", help="Base branch for merge-base and radius checks")
     parser.add_argument("--allow-unverified-base", type=_positive_issue_number, metavar="ISSUE",
-                        help="Явное исключение координатора при недоступной базе; issue # обязателен и должен содержать запись override")
+                        help="Explicit coordinator exception when the base is unavailable; an issue # is mandatory and must hold the override record")
     parser.add_argument("--regress", action="store_true",
-                        help="Запустить команды regress из project.json и включить их в квитанцию")
-    parser.add_argument("--strict-board", action="store_true", help="Ветка без issue-ссылки — failure вместо warning (issue #46)")
-    parser.add_argument("--trivial", action="store_true", help="Явный bypass проверки ветка↔issue с пометкой в выводе")
+                        help="Run the project.json regress commands and include them in the receipt")
+    parser.add_argument("--strict-board", action="store_true", help="A branch without an issue link is a failure instead of a warning")
+    parser.add_argument("--trivial", action="store_true", help="Explicit bypass of the branch-issue check, marked in the output")
     args = parser.parse_args(argv)
 
     if args.install_hooks:
         hooks_rel = install_hooks()
-        print(f"preflight: .githooks/pre-push активирован (core.hooksPath={hooks_rel})")
+        print(f"preflight: .githooks/pre-push activated (core.hooksPath={hooks_rel})")
         raw_argv = sys.argv[1:] if argv is None else argv
         if raw_argv == ["--install-hooks"]:
             return 0
@@ -489,22 +501,22 @@ def main(argv: list[str] | None = None) -> int:
     failures: list[str] = []
     git_top = detect_git_toplevel()
 
-    # 1. Проверка текущей ветки. На репо без единого коммита HEAD не существует
-    # (issue #94 / L-02): preflight неприменим — внятный отказ вместо CalledProcessError.
+    # 1. Current branch check. A repo without a single commit has no HEAD:
+    # preflight does not apply — refuse clearly instead of a CalledProcessError.
     head_check = run(["git", "rev-parse", "--verify", "HEAD"], check=False)
     if head_check.returncode != 0:
         print(
-            "preflight: FAIL — репозиторий без коммитов (нет HEAD): "
-            "preflight неприменим. Сделайте первый коммит и повторите.",
+            "preflight: FAIL — repository without commits (no HEAD): "
+            "preflight does not apply. Make the first commit and retry.",
             file=sys.stderr,
         )
         return 1
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
     head_sha = run(["git", "rev-parse", "--short", "HEAD"]).stdout.strip()
     if branch == "main" and not args.ci_main:
-        failures.append("работа напрямую на ветке main запрещена (переключитесь на рабочую ветку поставки)")
+        failures.append("working directly on main is forbidden (switch to a delivery branch)")
 
-    # 2. База ветки относительно origin/main (если ссылка существует)
+    # 2. Branch base relative to origin/main (when the ref exists)
     warnings: list[str] = []
     merge_base = "n/a"
     base_sha = ""
@@ -529,33 +541,33 @@ def main(argv: list[str] | None = None) -> int:
     base_override = "none"
     if merge_base == "n/a":
         if args.allow_unverified_base is None:
-            failures.append("база недоступна: identity/radius не проверены (merge-base не определён); "
-                            "обнови origin/main или запроси явный --allow-unverified-base ISSUE")
+            failures.append("base unavailable: identity/radius unchecked (no merge-base); "
+                            "update origin/main or request an explicit --allow-unverified-base ISSUE")
         else:
             base_override = f"issue-{args.allow_unverified_base}"
             warnings.append(
                 f"PREFLIGHT BASE OVERRIDE: issue #{args.allow_unverified_base}; "
-                "координатор обязан записать это исключение в issue до приёмки"
+                "the coordinator must record this exception in the issue before acceptance"
             )
-    # 2.2 Гейт агентской git-identity: проверяется только от реального merge-base.
-    # Никаких env-переопределений базы нет; недоступная база блокирует весь прогон,
-    # если только координатор явно не указал issue через --allow-unverified-base.
+    # 2.2 Agent git-identity gate: checked only from a real merge-base.
+    # No env overrides of the base; an unavailable base blocks the whole run unless
+    # the coordinator passes an explicit issue via --allow-unverified-base.
     identity_errors: list[str] = []
     identity_warnings: list[str] = []
     if merge_base != "n/a":
         identity_errors, identity_warnings = check_agent_identity(merge_base, cwd=git_top)
     elif args.allow_unverified_base is None:
-        identity_errors.append("identity-гейт не выполнен: merge-base недоступен")
+        identity_errors.append("identity gate not run: merge-base unavailable")
     failures.extend(identity_errors)
     warnings.extend(identity_warnings)
 
-    # 2.5 board-link: ветка/коммиты ↔ открытый issue (issue #46)
+    # 2.5 board-link: branch/commits vs an open issue
     if str(ROOT / "scripts") not in sys.path:
         sys.path.insert(0, str(ROOT / "scripts"))
     import board_link  # type: ignore
 
-    # 2.4 префикс-гейт (issue #88/M1): ветка обязана начинаться с префикса
-    # branch_prefixes project.json (main и detached HEAD — вне этого гейта).
+    # 2.4 Prefix gate: the branch must start with a project.json branch_prefixes
+    # prefix (main and detached HEAD are outside this gate).
     prefix_failure = board_link.branch_prefix_gate(branch, board_link.allowed_branch_prefixes())
     if prefix_failure:
         failures.append(prefix_failure)
@@ -586,14 +598,14 @@ def main(argv: list[str] | None = None) -> int:
     def _gh_lookup(ref: int) -> dict:
         repo = board_link.soft_run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
         if repo.returncode != 0:
-            return {"error": repo.stderr.strip() or "gh недоступен"}
+            return {"error": repo.stderr.strip() or "gh unavailable"}
         api = board_link.soft_run(["gh", "api", f"repos/{repo.stdout.strip()}/issues/{ref}", "--jq", board_link.ISSUE_JQ])
         if api.returncode != 0:
             return {"error": (api.stderr.strip().splitlines() or ["gh api failed"])[0]}
         try:
             return json.loads(api.stdout)
         except ValueError:
-            return {"error": "неожиданный ответ gh api"}
+            return {"error": "unexpected gh api response"}
 
     gate_warnings, gate_failures = board_link.preflight_gate(
         branch, bl_subjects, bl_files, bl_added,
@@ -605,13 +617,13 @@ def main(argv: list[str] | None = None) -> int:
     warnings.extend(gate_warnings)
     failures.extend(gate_failures)
 
-    # 3. Проверка пробелов и конфликтных маркеров
+    # 3. Whitespace and conflict markers
     for diff_cmd in (["git", "diff", "--check"], ["git", "diff", "--cached", "--check"]):
         res = run(diff_cmd, check=False)
         if res.returncode != 0:
             failures.append(f"{' '.join(diff_cmd)}: {res.stdout.strip() or res.stderr.strip()}")
 
-    # 4. Проверка bash -n всех shell-скриптов
+    # 4. bash -n of all shell scripts
     shell_scripts = [
         ROOT / "scripts" / "wait-signal",
         ROOT / "scripts" / "create-labels.sh",
@@ -624,9 +636,9 @@ def main(argv: list[str] | None = None) -> int:
             if res.returncode != 0:
                 failures.append(f"bash -n {sh_file.relative_to(ROOT)}: {res.stderr.strip()}")
 
-    # 5. Контроль радиуса (если задан --allow; поддерживает и корень, и подкаталог workflow/)
-    # Радиус-гейт обязателен и без origin/main (issue #73 / B-01): при недоступной
-    # базе проверяем рабочий дерево и индекс (git diff HEAD) вместо молчаливого пропуска.
+    # 5. Radius control (--allow; supports both the repo root and a workflow/ subdir).
+    # The radius gate is mandatory even without origin/main: with an unavailable base
+    # the working tree and index are checked (git diff HEAD), never silently skipped.
     if args.allow.strip():
         raw_allowed = [p.strip() for p in args.allow.split(",") if p.strip()]
         allowed = list(raw_allowed)
@@ -643,9 +655,9 @@ def main(argv: list[str] | None = None) -> int:
                 ["git", "diff", "--name-only", f"{args.base}...HEAD"], check=False, cwd=git_top
             ).stdout.splitlines()
         else:
-            # База недоступна (issue #103): закоммиченные изменения всё равно
-            # попадают в радиус-гейт — диффуем HEAD от пустого дерева (все файлы,
-            # появившиеся коммитами ветки). Без HEAD (пустой репо) — graceful, как в #94.
+            # Base unavailable: committed changes still hit the radius gate — diff HEAD
+            # against the empty tree (every file added by branch commits). Without HEAD
+            # (an empty repo) — graceful.
             head_check = run(["git", "rev-parse", "--verify", "HEAD"], check=False, cwd=git_top)
             if head_check.returncode == 0:
                 empty_tree = run(["git", "hash-object", "-t", "tree", "/dev/null"], check=False, cwd=git_top)
@@ -665,24 +677,24 @@ def main(argv: list[str] | None = None) -> int:
             if not any(f == pref or f.startswith(pref.rstrip("/") + "/") for pref in allowed)
         ]
         if outside:
-            failures.append(f"выход за разрешённый радиус ({args.allow}): {', '.join(outside)}")
+            failures.append(f"outside the allowed radius ({args.allow}): {', '.join(outside)}")
 
-    # 6. Схема шины, Purity & Portability Gate, ссылки, шаблоны, лимиты.
-    # Гейт Чистоты гоняется ВСЕГДА, включая --skip-tests (issue #79, H-03);
-    # пропустить его можно только явно, через --skip-purity — с честной квитанцией.
+    # 6. Bus schema, Purity & Portability Gate, links, templates, limits.
+    # The purity gate ALWAYS runs, including --skip-tests; it can be skipped only
+    # explicitly via --skip-purity, with an honest receipt.
     if args.skip_purity:
-        purity_status = "SKIPPED (явно)"
-        print("PURITY: SKIPPED (явно) — Гейт Чистоты не запускался (--skip-purity)", file=sys.stderr)
+        purity_status = "SKIPPED (explicit)"
+        print("PURITY: SKIPPED (explicit) — the purity gate did not run (--skip-purity)", file=sys.stderr)
     else:
         canon_errors, canon_warnings = check_schema_and_canon()
         failures.extend(canon_errors)
         warnings.extend(canon_warnings)
-        if any("YAML-форм пропущена" in w for w in canon_warnings):
+        if any("YAML form check skipped" in w for w in canon_warnings):
             purity_status = "ok (forms: skipped — pip install -r tests/requirements.txt)"
         else:
             purity_status = "ok"
 
-    # 6b. Слой памяти: гигиена MEMORY_ROOT при явной настройке, без неё — memory=off.
+    # 6b. Memory layer: MEMORY_ROOT hygiene when configured; otherwise memory=off.
     memory_status, memory_errors = check_memory_layer()
     failures.extend(memory_errors)
 
@@ -700,7 +712,7 @@ def main(argv: list[str] | None = None) -> int:
         failures.extend(regress_failures)
         warnings.extend(regress_warnings)
 
-    # 7. Автотесты
+    # 7. Unit tests
     tests_summary = "skipped"
     if not args.skip_tests and not failures:
         env = os.environ.copy()

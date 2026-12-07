@@ -1,27 +1,24 @@
 #!/usr/bin/env python3
-"""Мок `gh` для поведенческих тестов scripts/wait-signal (tests/test_wait_signal.py).
+"""mock gh for the behavioral tests of scripts/wait-signal.
 
-Эмулирует только подмножество gh api, которое использует wait-signal:
-  gh auth status
-  gh api -i URL [--jq EXPR] [-H "If-None-Match: ..."]   (условные чтения)
-  gh api URL --jq EXPR                                   (labels / claim-выборки)
-  gh api URL -f body=... --jq .id                        (POST комментария)
-  gh api -X PATCH URL -f "labels[]=..."                  (перевод labels)
-  gh api -X DELETE repos/.../issues/comments/ID          (откат своего claim)
+Emulates only the gh api subset wait-signal uses:
+  gh api -i URL [--jq EXPR] [-H "If-None-Match: ..."]   (conditional reads)
+  gh api URL --jq EXPR                                   (labels / claim samples)
+  gh api URL -f body=... --jq .id                        (comment POST)
+  gh api -X PATCH URL -f "labels[]=..."                  (label transitions)
+  gh api -X DELETE repos/.../issues/comments/ID          (own claim rollback)
 
-Состояние и сценарий передаются через env:
-  WS_MOCK_STATE    — путь к JSON-состоянию (мок читает И пишет: POST/PATCH/DELETE,
-                     счётчики вызовов, число отданных 304);
-  WS_MOCK_SCENARIO — путь к JSON-сценарию (только читается):
-    {
-      "issue_404": true,                       # чтение issue отвечает 404
-      "fail_once": ["comments?per_page"],      # URL-подстроки: первый вызов — HTTP 502
-      "race": {"on_query": 2, "created_at": ..., "first": "✋ CLAIM ..."}
-                                               # на N-м claim-запросе впрыснуть чужой
-                                               # комментарий (гонка претендентов)
-    }
-Сетевые ответы имитируются заголовком HTTP/2 и кодом выхода, как у реального gh
-(304 и ошибки — ненулевой выход, статус читается из заголовков).
+State and scenario are passed via env:
+  WS_MOCK_STATE    — path to the JSON state (the mock reads AND writes: POST/PATCH/
+                     DELETE, call counters, the number of served 304s);
+  WS_MOCK_SCENARIO — path to the JSON scenario (read-only):
+      "issue_404": true,                       # issue reads answer 404
+      "fail_once": ["comments?per_page"],      # URL substrings: the first call = HTTP 502
+      "inject_foreign_claim_at": N             # on the Nth claim request inject a foreign
+                                               # comment (claimant race)
+
+Network responses are emulated with the HTTP/2 header and the exit code, like real
+gh (304 and errors — non-zero exit, the status is read from the headers).
 """
 from __future__ import annotations
 
@@ -80,7 +77,7 @@ def main():
     if argv[:2] == ["auth", "status"]:
         return 0
     if argv[:1] != ["api"]:
-        sys.stderr.write("mock gh: поддержан только gh api\n")
+        sys.stderr.write("mock gh: only gh api is supported\n")
         return 2
 
     headers_mode = False
@@ -115,11 +112,11 @@ def main():
             url = arg
         i += 1
     if not fields and method == "GET" and jq and not headers_mode:
-        pass  # обычное чтение с --jq
+        pass  # a normal read with --jq
 
     state["calls"] += 1
 
-    # --- временный сбой: первый вызов по URL-подстроке отвечает 502 ---
+    # --- transient failure: the first call on a URL substring answers 502 ---
     for needle in scenario.get("fail_once", []):
         key = f"fail:{needle}"
         left = state["fail_left"].get(key, 1)
@@ -128,7 +125,7 @@ def main():
             save_state(state)
             return respond_status(headers_mode, 502, 18)
 
-    # --- POST комментария (claim) ---
+    # --- comment POST (claim) ---
     if method == "GET" and fields and url.endswith("/comments"):
         body = dict(f.split("=", 1) for f in fields).get("body", "")
         first = body.split("\n")[0]
@@ -158,7 +155,7 @@ def main():
         sys.stdout.write("{}")
         return 0
 
-    # --- DELETE своего claim-комментария ---
+    # --- DELETE of the own claim comment ---
     if method == "DELETE":
         cid = int(url.rstrip("/").split("/")[-1])
         state["comments"] = [c for c in state["comments"] if c["id"] != cid]
@@ -170,7 +167,7 @@ def main():
     parts = m_issue.split("/")
     query = url.split("?")[1] if "?" in url else ""
 
-    # --- чтение claim-выборок: sort=created&direction=desc ---
+    # --- claim sample reads: sort=created&direction=desc ---
     if "sort=created&direction=desc" in query:
         comments = sorted(state["comments"], key=lambda c: c["created_at"], reverse=True)
         race = scenario.get("race")
@@ -187,7 +184,7 @@ def main():
             sys.stdout.write(hits[0] if hits else "")
             save_state(state)
             return 0
-        # CLAIM-выборка: .[-1] по desc-порядку — самый ранний (олдейший) claim
+        # claim sample: .[-1] in desc order — the earliest claim
         hits = [(c["created_at"], c["first"]) for c in comments if c["first"].startswith("✋ CLAIM")]
         if not hits:
             sys.stdout.write("")
@@ -198,7 +195,7 @@ def main():
         save_state(state)
         return 0
 
-    # --- само issue ---
+    # --- the issue itself ---
     if m_issue.endswith(f"/issues/{parts[-1]}") and "comments" not in m_issue:
         if scenario.get("issue_404"):
             return respond_status(headers_mode, 404, 1)
@@ -212,7 +209,7 @@ def main():
         )
         return conditional(headers_mode, if_none_match, state, body, m_issue)
 
-    # --- комментарии, постранично (per_page=100&page=N, asc по created_at) ---
+    # --- comments, page by page (per_page=100&page=N, asc by created_at) ---
     if "/comments" in m_issue:
         comments = sorted(state["comments"], key=lambda c: c["created_at"])
         page = int(dict(p.split("=", 1) for p in query.split("&")).get("page", "1"))
@@ -220,7 +217,7 @@ def main():
         body = "".join(f"{c['created_at']}\t{c['first']}\n" for c in chunk)
         return conditional(headers_mode, if_none_match, state, body, f"{m_issue}?p{page}")
 
-    # --- check-runs коммита, постранично ---
+    # --- commit check-runs, page by page ---
     if "/check-runs" in m_issue:
         runs = state["checks"]["runs"]
         page = int(dict(p.split("=", 1) for p in query.split("&")).get("page", "1"))
@@ -230,7 +227,7 @@ def main():
         )
         return conditional(headers_mode, if_none_match, state, body, f"{m_issue}?p{page}")
 
-    sys.stderr.write(f"mock gh: URL не поддержан: {url}\n")
+    sys.stderr.write(f"mock gh: unsupported URL: {url}\n")
     return 2
 
 

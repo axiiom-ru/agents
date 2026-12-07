@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""project_overlay — чтение и валидация опционального проектного слоя project.json (ADR-0003).
+"""project_overlay — reading and validating the optional project layer project.json.
 
-Позволяет держать ядро канона (schema/bus.json, 46 базовых меток) полностью свободным от
-имён конкретных агентов, веток и репозиториев, а в целевом проекте подключать ростер узлов,
-префиксы веток, навыковый профиль стека и кастомные поля борда через один файл project.json.
-Опционально задаёт memory_root (точный корень слоя памяти проекта) или memory_base
-(базовый каталог данных CLI памяти для автопоиска корня по project.slug) —
-см. docs/MEMORY.md; использует scripts/memory-lint, когда корень не передан
-через переменную окружения ZCODE_MEMORY_ROOT (scripts/preflight делегирует ему).
+Keeps the canon core (schema/bus.json, 46 base labels) fully free of concrete
+agent, branch, and repository names; the target project connects its node roster,
+branch prefixes, stack skill profile, and custom board fields through one
+project.json file. Optionally sets memory_root (the exact memory layer root) or
+memory_base (the memory CLI data base directory for root auto-discovery by
+project.slug); scripts/memory-lint consumes it when the ZCODE_MEMORY_ROOT
+environment variable is not set (scripts/preflight delegates to memory-lint).
 
-Порядок поиска project.json (если не передан --project-config):
-  1) переменная окружения AGENT_PROJECT_CONFIG (если непуста);
-  2) <canon_root>/project.json;
-  3) <canon_root>/../project.json (когда канон установлен в подкаталог <repo>/workflow/).
-Если файл не найден — возвращается чистая конфигурация ядра по умолчанию.
+project.json search order (when --project-config is not passed):
+  1) AGENT_PROJECT_CONFIG environment variable (if non-empty);
+  3) <canon_root>/../project.json (canon installed in a <repo>/workflow/ subdirectory).
+If the file is not found — a clean default core configuration is returned.
 """
 from __future__ import annotations
 
@@ -36,9 +35,9 @@ DEFAULT_BRANCH_PREFIXES = ["work", "ext", "agent"]
 CORE_RESERVED_IDS = {"owner", "coordinator", "pool"}
 VALID_NODE_MODES = {"direct_gh", "isolated_branch"}
 
-# Роли фоновых агентов гигиены (custodians, пилот issue #127). Наблюдатель — обёртка
-# над существующими скриптами; новый тип узла в schema/bus.json НЕ вводится.
-# memory-gardener — гигиена слоя памяти (docs/MEMORY.md): scripts/memory-lint.
+# Background hygiene agent roles (custodians). A watcher is a wrapper over
+# existing scripts; no new node type in schema/bus.json.
+# memory-gardener — memory layer hygiene: scripts/memory-lint.
 VALID_CUSTODIAN_KINDS = {"schema-sentinel", "board-gardener", "doc-linter", "memory-gardener"}
 
 GQL_COLOR_MAP = {
@@ -57,14 +56,14 @@ def resolve_overlay_path(canon_root: Path = ROOT, explicit_path: Path | str | No
     if explicit_path:
         p = Path(explicit_path)
         if not p.is_file():
-            raise ValueError(f"файл конфигурации проекта не найден: {p}")
+            raise ValueError(f"project configuration file not found: {p}")
         return p.resolve()
 
     env_cfg = os.environ.get("AGENT_PROJECT_CONFIG", "").strip()
     if env_cfg:
         p = Path(env_cfg)
         if not p.is_file():
-            raise ValueError(f"AGENT_PROJECT_CONFIG указывает на несуществующий файл: {p}")
+            raise ValueError(f"AGENT_PROJECT_CONFIG points to a missing file: {p}")
         return p.resolve()
 
     direct = canon_root / "project.json"
@@ -95,12 +94,15 @@ def default_overlay() -> dict:
         "memory_base": "",
         "memory_required": False,
         "regress": [],
+        "banned_names": [],
+        "owner_identities": [],
+        "owner_names": [],
     }
 
 
 def validate_and_normalize(raw: object, source: str = "project.json") -> dict:
     if not isinstance(raw, dict):
-        raise ValueError(f"{source}: корень JSON должен быть объектом")
+        raise ValueError(f"{source}: JSON root must be an object")
 
     out = default_overlay()
     out["loaded"] = True
@@ -110,7 +112,7 @@ def validate_and_normalize(raw: object, source: str = "project.json") -> dict:
     proj = raw.get("project", {})
     if proj is not None:
         if not isinstance(proj, dict):
-            raise ValueError(f"{source}: поле 'project' должно быть объектом")
+            raise ValueError(f"{source}: field 'project' must be an object")
         out["project"] = {
             "slug": str(proj.get("slug", "")).strip(),
             "repo": str(proj.get("repo", "")).strip(),
@@ -119,51 +121,51 @@ def validate_and_normalize(raw: object, source: str = "project.json") -> dict:
 
     pool_label = str(raw.get("pool_label", DEFAULT_POOL_LABEL)).strip()
     if not TO_LABEL_RE.match(pool_label):
-        raise ValueError(f"{source}: некорректный pool_label {pool_label!r} (ожидается to:<slug>)")
+        raise ValueError(f"{source}: invalid pool_label {pool_label!r} (expected to:<slug>)")
     out["pool_label"] = pool_label
 
     raw_prefixes = raw.get("branch_prefixes", DEFAULT_BRANCH_PREFIXES)
     if not isinstance(raw_prefixes, list) or not raw_prefixes:
-        raise ValueError(f"{source}: branch_prefixes должен быть непустым списком")
+        raise ValueError(f"{source}: branch_prefixes must be a non-empty list")
     prefixes: list[str] = []
     for bp in raw_prefixes:
         if not isinstance(bp, str) or not BRANCH_PREFIX_RE.match(bp.strip()):
-            raise ValueError(f"{source}: некорректный префикс ветки {bp!r}")
+            raise ValueError(f"{source}: invalid branch prefix {bp!r}")
         val = bp.strip()
         if val not in prefixes:
             prefixes.append(val)
 
     raw_roster = raw.get("roster", [])
     if not isinstance(raw_roster, list):
-        raise ValueError(f"{source}: поле 'roster' должно быть списком узлов")
+        raise ValueError(f"{source}: field 'roster' must be a list of nodes")
     seen_ids: set[str] = set()
     roster: list[dict] = []
     for idx, entry in enumerate(raw_roster, 1):
         if not isinstance(entry, dict):
-            raise ValueError(f"{source}: roster[{idx}] должен быть объектом")
+            raise ValueError(f"{source}: roster[{idx}] must be an object")
         node_id = str(entry.get("id", "")).strip()
         if not SLUG_RE.match(node_id):
-            raise ValueError(f"{source}: roster[{idx}].id={node_id!r} не соответствует [a-z0-9][a-z0-9_-]*")
+            raise ValueError(f"{source}: roster[{idx}].id={node_id!r} must match [a-z0-9][a-z0-9_-]*")
         if node_id in seen_ids:
-            raise ValueError(f"{source}: дублирующийся id узла в roster: {node_id!r}")
+            raise ValueError(f"{source}: duplicate roster node id: {node_id!r}")
         seen_ids.add(node_id)
 
         mode = str(entry.get("mode", "direct_gh")).strip()
         if mode not in VALID_NODE_MODES:
-            raise ValueError(f"{source}: roster[{idx}].mode={mode!r} должен быть одним из {sorted(VALID_NODE_MODES)}")
+            raise ValueError(f"{source}: roster[{idx}].mode={mode!r} must be one of {sorted(VALID_NODE_MODES)}")
 
         color = str(entry.get("color", "C5DEF5")).strip().lstrip("#").upper()
         if not HEX_COLOR_RE.match(color):
-            raise ValueError(f"{source}: roster[{idx}].color={color!r} должен быть 6-значным HEX")
+            raise ValueError(f"{source}: roster[{idx}].color={color!r} must be 6-digit HEX")
 
         bpref = str(entry.get("branch_prefix", "")).strip()
         if bpref:
             if not BRANCH_PREFIX_RE.match(bpref):
-                raise ValueError(f"{source}: roster[{idx}].branch_prefix={bpref!r} некорректен")
+                raise ValueError(f"{source}: roster[{idx}].branch_prefix={bpref!r} is invalid")
             if bpref not in prefixes:
                 prefixes.append(bpref)
 
-        desc = str(entry.get("description", f"Текущий адресат: узел {node_id} ({mode})")).strip()
+        desc = str(entry.get("description", f"Current addressee: node {node_id} ({mode})")).strip()
         board_color = str(entry.get("board_color", "GREEN" if mode == "direct_gh" else "PURPLE")).strip().upper()
         if board_color not in GQL_COLOR_MAP:
             board_color = "GREEN"
@@ -184,24 +186,24 @@ def validate_and_normalize(raw: object, source: str = "project.json") -> dict:
 
     raw_skills = raw.get("env_skills", [])
     if not isinstance(raw_skills, list) or not all(isinstance(s, str) and s.strip() for s in raw_skills):
-        raise ValueError(f"{source}: env_skills должен быть списком строк")
+        raise ValueError(f"{source}: env_skills must be a list of strings")
     out["env_skills"] = [s.strip() for s in raw_skills]
 
     raw_fields = raw.get("custom_board_fields", [])
     if not isinstance(raw_fields, list):
-        raise ValueError(f"{source}: custom_board_fields должен быть списком")
+        raise ValueError(f"{source}: custom_board_fields must be a list")
     fields: list[dict] = []
     for idx, f in enumerate(raw_fields, 1):
         if not isinstance(f, dict) or not isinstance(f.get("name"), str) or not f["name"].strip():
-            raise ValueError(f"{source}: custom_board_fields[{idx}] должен содержать строковое name")
+            raise ValueError(f"{source}: custom_board_fields[{idx}] must carry a string name")
         dtype = str(f.get("dataType", "SINGLE_SELECT")).strip().upper()
         if dtype not in {"SINGLE_SELECT", "TEXT", "NUMBER", "DATE"}:
-            raise ValueError(f"{source}: custom_board_fields[{idx}].dataType={dtype!r} не поддерживается")
+            raise ValueError(f"{source}: custom_board_fields[{idx}].dataType={dtype!r} is not supported")
         item: dict = {"name": f["name"].strip(), "dataType": dtype}
         if dtype == "SINGLE_SELECT":
             opts = f.get("options", [])
             if not isinstance(opts, list) or not opts:
-                raise ValueError(f"{source}: SINGLE_SELECT поле {item['name']!r} требует непустой options")
+                raise ValueError(f"{source}: SINGLE_SELECT field {item['name']!r} requires non-empty options")
             norm_opts = []
             for opt in opts:
                 if isinstance(opt, str) and opt.strip():
@@ -214,65 +216,68 @@ def validate_and_normalize(raw: object, source: str = "project.json") -> dict:
                         "description": str(opt.get("description", "")).strip(),
                     })
                 else:
-                    raise ValueError(f"{source}: некорректная опция в поле {item['name']!r}")
+                    raise ValueError(f"{source}: invalid option in field {item['name']!r}")
             item["options"] = norm_opts
         fields.append(item)
     out["custom_board_fields"] = fields
 
-    # Роли фоновых агентов гигиены (custodians, пилот #127): [{id, kind, check, cadence}].
-    # check — командная строка существующего скрипта/режима (запускается scripts/custodian
-    # из корня канона); cadence — человекочитаемая периодичность, ядром не исполняется.
+    # Background hygiene agent roles (custodians): [{id, kind, check, cadence}].
+    # check — a command line of an existing script/mode (run by scripts/custodian
+    # from the canon root); cadence — human-readable frequency, not executed by the core.
     raw_custodians = raw.get("custodians", [])
     if not isinstance(raw_custodians, list):
-        raise ValueError(f"{source}: поле 'custodians' должно быть списком ролей")
+        raise ValueError(f"{source}: field 'custodians' must be a list of roles")
     seen_custodian_ids: set[str] = set()
     custodians: list[dict] = []
     for idx, entry in enumerate(raw_custodians, 1):
         if not isinstance(entry, dict):
-            raise ValueError(f"{source}: custodians[{idx}] должен быть объектом")
+            raise ValueError(f"{source}: custodians[{idx}] must be an object")
         cid = str(entry.get("id", "")).strip()
         if not SLUG_RE.match(cid):
-            raise ValueError(f"{source}: custodians[{idx}].id={cid!r} не соответствует [a-z0-9][a-z0-9_-]*")
+            raise ValueError(f"{source}: custodians[{idx}].id={cid!r} must match [a-z0-9][a-z0-9_-]*")
         if cid in seen_custodian_ids:
-            raise ValueError(f"{source}: дублирующийся id роли custodian: {cid!r}")
+            raise ValueError(f"{source}: duplicate custodian role id: {cid!r}")
         seen_custodian_ids.add(cid)
         kind = str(entry.get("kind", "")).strip()
         if kind not in VALID_CUSTODIAN_KINDS:
             raise ValueError(
-                f"{source}: custodians[{idx}].kind={kind!r} должен быть одним из {sorted(VALID_CUSTODIAN_KINDS)}"
+                f"{source}: custodians[{idx}].kind={kind!r} must be one of {sorted(VALID_CUSTODIAN_KINDS)}"
             )
         check = str(entry.get("check", "")).strip()
         if not check:
-            raise ValueError(f"{source}: custodians[{idx}].check должен быть непустой командой существующего скрипта")
+            raise ValueError(f"{source}: custodians[{idx}].check must be a non-empty command of an existing script")
         cadence = str(entry.get("cadence", "")).strip()
         custodians.append({"id": cid, "kind": kind, "check": check, "cadence": cadence})
     out["custodians"] = custodians
 
-    # Слой памяти (docs/MEMORY.md): memory_root — точный корень (каталог с MEMORY.md);
-    # memory_base — базовый каталог данных CLI памяти для автопоиска
-    # <base>/projects/<slug>-*/memory по project.slug. Используются scripts/memory-lint
-    # (единый резолв: --root > ZCODE_MEMORY_ROOT > memory_root > memory_base+slug),
-    # scripts/preflight делегирует резолв memory-lint целиком.
+    # Memory layer: memory_root — the exact root (a directory with MEMORY.md);
+    # memory_base — the memory CLI data base directory for auto-discovery
+    # <base>/projects/<slug>-*/memory by project.slug. Consumed by scripts/memory-lint
+    # (fixed resolve: --root > ZCODE_MEMORY_ROOT > memory_root > memory_base+slug);
+    # scripts/preflight delegates the resolve to memory-lint entirely.
     memory_root = raw.get("memory_root", "")
     if not isinstance(memory_root, str):
-        raise ValueError(f"{source}: memory_root должен быть строкой-путём")
+        raise ValueError(f"{source}: memory_root must be a path string")
     out["memory_root"] = memory_root.strip()
     memory_base = raw.get("memory_base", "")
     if not isinstance(memory_base, str):
-        raise ValueError(f"{source}: memory_base должен быть строкой-путём (базовый каталог данных CLI памяти)")
+        raise ValueError(f"{source}: memory_base must be a path string (memory CLI data base directory)")
     out["memory_base"] = memory_base.strip()
     has_memory_watcher = any(c["kind"] == "memory-gardener" for c in custodians)
     memory_required = raw.get("memory_required", has_memory_watcher)
     if not isinstance(memory_required, bool):
-        raise ValueError(f"{source}: memory_required должен быть boolean")
+        raise ValueError(f"{source}: memory_required must be boolean")
     if has_memory_watcher and not memory_required:
-        raise ValueError(f"{source}: watcher-memory объявлен, поэтому memory_required должен быть true")
+        raise ValueError(f"{source}: watcher-memory is declared, so memory_required must be true")
     out["memory_required"] = memory_required
 
     raw_regress = raw.get("regress", [])
     if not isinstance(raw_regress, list) or not all(isinstance(cmd, str) and cmd.strip() for cmd in raw_regress):
-        raise ValueError(f"{source}: regress должен быть списком непустых команд")
+        raise ValueError(f"{source}: regress must be a list of non-empty commands")
     out["regress"] = [cmd.strip() for cmd in raw_regress]
+    out["banned_names"] = [str(x) for x in (raw.get("banned_names") or []) if str(x).strip()]
+    out["owner_identities"] = [str(x).strip() for x in (raw.get("owner_identities") or []) if str(x).strip()]
+    out["owner_names"] = [str(x).strip() for x in (raw.get("owner_names") or []) if str(x).strip()]
     return out
 
 
@@ -283,12 +288,12 @@ def load_overlay(canon_root: Path = ROOT, explicit_path: Path | str | None = Non
     try:
         raw = json.loads(cfg_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"ошибка чтения {cfg_path}: {exc}") from exc
+        raise ValueError(f"failed to read {cfg_path}: {exc}") from exc
     return validate_and_normalize(raw, str(cfg_path))
 
 
 def overlay_labels(overlay: dict) -> list[dict]:
-    """Дополнительные метки поверх 46 базовых меток schema/bus.json."""
+    """Extra labels on top of the 46 base labels of schema/bus.json."""
     extra: list[dict] = []
     seen = {"to:owner", "to:coordinator", "to:pool"}
     pool_lbl = overlay.get("pool_label", DEFAULT_POOL_LABEL)
@@ -296,7 +301,7 @@ def overlay_labels(overlay: dict) -> list[dict]:
         extra.append({
             "name": pool_lbl,
             "color": "1F6FEB",
-            "description": f"Текущий адресат: проектный пул исполнителей ({pool_lbl})",
+            "description": f"Current addressee: project executor pool ({pool_lbl})",
         })
         seen.add(pool_lbl)
     for node in overlay.get("roster", []):
@@ -312,9 +317,9 @@ def overlay_labels(overlay: dict) -> list[dict]:
 
 
 def validate_claim_as(slug: str, overlay: dict) -> str | None:
-    """Возвращает текст ошибки или None, если slug допустим."""
+    """Returns an error text or None when the slug is valid."""
     if not SLUG_RE.match(slug):
-        return f"--claim-as={slug!r} должен быть корректным slug [a-z0-9][a-z0-9_-]*"
+        return f"--claim-as={slug!r} must be a valid slug [a-z0-9][a-z0-9_-]*"
     roster = overlay.get("roster", [])
     if not overlay.get("loaded") or not roster:
         return None
@@ -323,19 +328,18 @@ def validate_claim_as(slug: str, overlay: dict) -> str | None:
     if slug not in allowed:
         roster_ids = ", ".join(sorted(n["id"] for n in roster))
         return (
-            f"--claim-as={slug!r} отсутствует в ростере project.json ({overlay.get('path')}); "
-            f"допустимые узлы: {roster_ids}"
+            f"--claim-as={slug!r} is absent from the project.json roster ({overlay.get('path')}); "
+            f"valid nodes: {roster_ids}"
         )
     return None
 
 
 def branch_regex(overlay: dict | None = None) -> re.Pattern[str]:
-    """BRANCH_RE генерируется из branch_prefixes оверлея (issue #88/#143).
+    """BRANCH_RE is generated from the overlay branch_prefixes.
 
-    Допустимые формы: `<prefix>/<NN>-<slug>` и безномерный `<prefix>/<slug>`
-    (каноничная аудиторская поставка `audit/<slug>`, AGENT_RULES §4.1). Для
-    безномерной формы номер не захватывается — связь с issue идёт через subjects
-    коммитов (см. extract_issue_refs).
+    Valid forms: `<prefix>/<NN>-<slug>` and the unnumbered `<prefix>/<slug>`
+    (the canonical audit delivery `audit/<slug>`). The unnumbered form captures no
+    number — the issue link lives in the commit subjects (see extract_issue_refs).
     """
     prefixes = (overlay or {}).get("branch_prefixes") or DEFAULT_BRANCH_PREFIXES
     escaped = "|".join(re.escape(p) for p in prefixes)
@@ -348,12 +352,12 @@ def merge_board_fields(core_fields: list[dict], overlay: dict) -> list[dict]:
         return merged
 
     for field in merged:
-        if field.get("name") == "Адресат" and field.get("dataType") == "SINGLE_SELECT":
+        if field.get("name") == "Addressee" and field.get("dataType") == "SINGLE_SELECT":
             opts = field.setdefault("options", [])
             existing_descs = {o.get("description") for o in opts}
             pool_lbl = overlay.get("pool_label", DEFAULT_POOL_LABEL)
             if pool_lbl not in existing_descs:
-                opts.append({"name": f"Пул ({pool_lbl})", "color": "GREEN", "description": pool_lbl})
+                opts.append({"name": f"Pool ({pool_lbl})", "color": "GREEN", "description": pool_lbl})
                 existing_descs.add(pool_lbl)
             for node in overlay.get("roster", []):
                 if node["label"] not in existing_descs:
@@ -374,12 +378,12 @@ def merge_board_fields(core_fields: list[dict], overlay: dict) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--root", type=Path, default=ROOT, help="Корень канона")
-    p.add_argument("--project-config", type=Path, help="Явный путь к project.json")
-    p.add_argument("--emit-labels-tsv", action="store_true", help="Вывести дополнительные метки ростера в формате name\\tcolor\\tdescription")
-    p.add_argument("--check-claim-as", default="", help="Проверить допустимость --claim-as против ростера project.json")
-    p.add_argument("--pool-label", action="store_true", help="Вывести активный pool_label проекта (по умолчанию to:pool)")
-    p.add_argument("--merge-board-fields-json", default="", help="JSON базовых полей борда для обогащения из project.json")
+    p.add_argument("--root", type=Path, default=ROOT, help="Canon root")
+    p.add_argument("--project-config", type=Path, help="Explicit project.json path")
+    p.add_argument("--emit-labels-tsv", action="store_true", help="Print the extra roster labels as name\\tcolor\\tdescription")
+    p.add_argument("--check-claim-as", default="", help="Validate --claim-as against the project.json roster")
+    p.add_argument("--pool-label", action="store_true", help="Print the active project pool_label (default to:pool)")
+    p.add_argument("--merge-board-fields-json", default="", help="JSON of base board fields to enrich from project.json")
     args = p.parse_args(argv)
 
     try:

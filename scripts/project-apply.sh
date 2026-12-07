@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# project-apply.sh — идемпотентное применение PROJECTS-BLUEPRINT к GitHub Project.
+# project-apply.sh — idempotent application of the Projects blueprint to a GitHub Project.
 #
-# Что делает:
-#   * приводит опции встроенного поля Status к словарю status:*;
-#   * создаёт недостающие custom fields и дополняет single-select опции,
-#     сохраняя ID уже используемых опций;
-#   * создаёт/обновляет виды: layout, фильтр и порядок видимых полей.
-# Что сознательно НЕ делает:
-#   * не удаляет лишние опции и карточки;
-#   * не задаёт sort/group-by/колонки board/оси roadmap — GitHub GraphQL API
-#     не покрывает это надёжно; ручная доводка перечислена в PROJECTS-BLUEPRINT §6;
-#   * не синхронизирует labels существующих issues в поля проекта.
+# What it does:
+#   * aligns the built-in Status field options with the status:* dictionary;
+#   * creates missing custom fields and extends single-select options,
+#     preserving the IDs of already used options;
+#   * creates/updates views: layout, filter, and the order of visible fields.
+# What it deliberately does NOT do:
+#   * never deletes extra options or cards;
+#   * never sets sort/group-by/board columns/roadmap axes — the GitHub GraphQL API
+#     does not cover them reliably; manual finishing is listed in the blueprint;
+#   * never syncs labels of existing issues into project fields.
 #
-# Нужна авторизация со scope `project` (или read-only для просмотра плана):
+# Requires an authorization with the `project` scope (or read-only to view the plan):
 #   gh auth login --scopes project
-# Токены в аргументах и файлах не используются и не печатаются.
+# Tokens are never used from or printed to arguments and files.
 #
-# Использование:
+# Usage:
 #   scripts/project-apply.sh --owner OWNER --number 7
 #   scripts/project-apply.sh --owner OWNER --number 7 --apply
 #   scripts/project-apply.sh --owner ORG --number 7 --owner-type organization --apply
@@ -32,24 +32,24 @@ while [ $# -gt 0 ]; do
     --project-config) PROJECT_CFG="${2:-}"; shift 2;;
     --apply) APPLY=1; shift;;
     -h|--help) sed -n '2,28p' "$0"; exit 0;;
-    *) echo "project-apply: неизвестный аргумент: $1" >&2; exit 2;;
+    *) echo "project-apply: unknown argument: $1" >&2; exit 2;;
   esac
 done
 
-[ -n "$OWNER" ] || { echo "project-apply: нужен --owner" >&2; exit 2; }
-case "$NUMBER" in ''|*[!0-9]*) echo "project-apply: --number должен быть числом из URL проекта" >&2; exit 2;; esac
+[ -n "$OWNER" ] || { echo "project-apply: --owner is required" >&2; exit 2; }
+case "$NUMBER" in ''|*[!0-9]*) echo "project-apply: --number must be the numeric id from the project URL" >&2; exit 2;; esac
 case "$OWNER_TYPE" in user|organization) :;; *) echo "project-apply: --owner-type user|organization" >&2; exit 2;; esac
-command -v gh >/dev/null 2>&1 || { echo "project-apply: gh CLI не найден" >&2; exit 2; }
-command -v jq >/dev/null 2>&1 || { echo "project-apply: jq не найден" >&2; exit 2; }
-gh auth status >/dev/null 2>&1 || { echo "project-apply: gh не авторизован" >&2; exit 2; }
+command -v gh >/dev/null 2>&1 || { echo "project-apply: gh CLI not found" >&2; exit 2; }
+command -v jq >/dev/null 2>&1 || { echo "project-apply: jq not found" >&2; exit 2; }
+gh auth status >/dev/null 2>&1 || { echo "project-apply: gh not authenticated" >&2; exit 2; }
 
-gql() { # gql QUERY VARIABLES_JSON -> stdout JSON или ненулевой выход
+gql() { # gql QUERY VARIABLES_JSON -> JSON on stdout, non-zero exit on error
   local query="$1" vars="${2:-{\}}" response
   if ! response="$(jq -n --arg q "$query" --argjson v "$vars" '{query:$q,variables:$v}' | gh api graphql --input - 2>&1)"; then
     echo "$response" >&2; return 1
   fi
   if printf '%s' "$response" | jq -e '.errors and (.errors | length > 0)' >/dev/null 2>&1; then
-    echo "project-apply: GraphQL вернул ошибку. Частая причина — нет scope project/read:project или нет доступа к проекту." >&2
+    echo "project-apply: GraphQL returned an error. Common cause: missing project/read:project scope or no access to the project." >&2
     printf '%s\n' "$response" | jq -r '.errors[]?.message' >&2
     return 1
   fi
@@ -63,13 +63,13 @@ PROJECT_Q='query($login:String!,$number:Int!){ owner: __OWNER_FIELD__(login:$log
 PROJECT_Q="${PROJECT_Q/__OWNER_FIELD__/$OWNER_FIELD}"
 PROJECT_VARS="$(jq -n --arg login "$OWNER" --argjson number "$NUMBER" '{login:$login,number:$number}')"
 if ! PROJECT_RESP="$(gql "$PROJECT_Q" "$PROJECT_VARS")"; then
-  echo "project-apply: не удалось открыть проект $OWNER/$NUMBER. Проверьте номер из URL и scope project." >&2; exit 2
+  echo "project-apply: failed to open project $OWNER/$NUMBER. Check the number from the URL and the project scope." >&2; exit 2
 fi
 PROJECT_ID="$(printf '%s' "$PROJECT_RESP" | jq -r '.data.owner.project.id // empty')"
 PROJECT_TITLE="$(printf '%s' "$PROJECT_RESP" | jq -r '.data.owner.project.title // empty')"
-[ -n "$PROJECT_ID" ] || { echo "project-apply: проект не найден" >&2; exit 2; }
-echo "Проект: $PROJECT_TITLE ($PROJECT_ID)"
-[ "$APPLY" -eq 1 ] && echo "Режим: APPLY (будут внесены изменения)" || echo "Режим: план (без --apply ничего не меняю)"
+[ -n "$PROJECT_ID" ] || { echo "project-apply: project not found" >&2; exit 2; }
+echo "Project: $PROJECT_TITLE ($PROJECT_ID)"
+[ "$APPLY" -eq 1 ] && echo "Mode: APPLY (changes will be written)" || echo "Mode: plan (nothing changes without --apply)"
 
 FIELDS_Q='query($id:ID!){ node(id:$id){ ... on ProjectV2 { fields(first:50){ totalCount nodes { ... on ProjectV2Field { id name dataType } ... on ProjectV2SingleSelectField { id name dataType options { id name color description } } ... on ProjectV2IterationField { id name dataType } } } views(first:50){ totalCount nodes { id name layout filter } } } } }'
 ID_VARS="$(jq -n --arg id "$PROJECT_ID" '{id:$id}')"
@@ -77,7 +77,7 @@ if ! STATE_RESP="$(gql "$FIELDS_Q" "$ID_VARS")"; then exit 2; fi
 FIELDS_JSON="$(printf '%s' "$STATE_RESP" | jq -c '.data.node.fields.nodes')"
 VIEWS_JSON="$(printf '%s' "$STATE_RESP" | jq -c '.data.node.views.nodes')"
 if [ "$(printf '%s' "$STATE_RESP" | jq -r '.data.node.fields.totalCount')" -gt 50 ] || [ "$(printf '%s' "$STATE_RESP" | jq -r '.data.node.views.totalCount')" -gt 50 ]; then
-  echo "project-apply: в проекте больше 50 полей или видов; скрипт этот случай сознательно не обрабатывает" >&2; exit 2
+  echo "project-apply: more than 50 fields or views; the script deliberately does not handle this case" >&2; exit 2
 fi
 
 STATUS_DESIRED='[
@@ -91,30 +91,30 @@ STATUS_DESIRED='[
 ]'
 
 DESIRED_FIELDS='[
- {"name":"Адресат","dataType":"SINGLE_SELECT","options":[
-   {"name":"Владелец","color":"ORANGE","description":"to:owner"},
-   {"name":"Координатор","color":"BLUE","description":"to:coordinator"},
-   {"name":"Пул исполнителей","color":"GREEN","description":"to:pool"}]},
- {"name":"Приоритет","dataType":"SINGLE_SELECT","options":[
+ {"name":"Addressee","dataType":"SINGLE_SELECT","options":[
+   {"name":"Owner","color":"ORANGE","description":"to:owner"},
+   {"name":"Coordinator","color":"BLUE","description":"to:coordinator"},
+   {"name":"Executor pool","color":"GREEN","description":"to:pool"}]},
+ {"name":"Priority","dataType":"SINGLE_SELECT","options":[
    {"name":"Critical","color":"RED","description":"priority:critical"},
    {"name":"High","color":"ORANGE","description":"priority:high"},
    {"name":"Medium","color":"YELLOW","description":"priority:medium"},
    {"name":"Low","color":"GREEN","description":"priority:low"}]},
- {"name":"Размер","dataType":"SINGLE_SELECT","options":[
+ {"name":"Size","dataType":"SINGLE_SELECT","options":[
    {"name":"S","color":"GREEN","description":"size:S"},
    {"name":"M","color":"YELLOW","description":"size:M"},
    {"name":"L","color":"RED","description":"size:L"}]},
- {"name":"Фаза","dataType":"SINGLE_SELECT","options":[
+ {"name":"Phase","dataType":"SINGLE_SELECT","options":[
    {"name":"Audit","color":"GREEN","description":"phase:audit"},
    {"name":"Research","color":"BLUE","description":"phase:research"},
    {"name":"Conclusion","color":"ORANGE","description":"phase:conclusion"},
    {"name":"Action","color":"RED","description":"phase:action"},
    {"name":"Verify","color":"PURPLE","description":"phase:verify"},
-   {"name":"Не применяется","color":"GRAY","description":"size:S или question"}]},
- {"name":"Начата","dataType":"DATE"},
- {"name":"Срок","dataType":"DATE"},
- {"name":"Завершена","dataType":"DATE"},
- {"name":"Итерации правок","dataType":"NUMBER"}
+   {"name":"Not applied","color":"GRAY","description":"size:S or question"}]},
+ {"name":"Started","dataType":"DATE"},
+ {"name":"Due","dataType":"DATE"},
+ {"name":"Done","dataType":"DATE"},
+ {"name":"Rework iterations","dataType":"NUMBER"}
 ]'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -145,24 +145,24 @@ update_field_options() { # FIELD_ID OPTIONS_JSON LABEL
   local vars resp
   vars="$(jq -n --arg fieldId "$1" --argjson opts "$2" '{fieldId:$fieldId,opts:$opts}')"
   if ! resp="$(gql 'mutation($fieldId:ID!,$opts:[ProjectV2SingleSelectFieldOptionInput!]){ updateProjectV2Field(input:{fieldId:$fieldId,singleSelectOptions:$opts}){ projectV2Field { ... on ProjectV2SingleSelectField { id name } } } }' "$vars")"; then
-    echo "project-apply: не удалось обновить опции поля $3" >&2; exit 2
+    echo "project-apply: failed to update options of field $3" >&2; exit 2
   fi
-  echo "  обновлены опции: $3"
+  echo "  options updated: $3"
 }
 
-# --- Status: привести опции, ничего не удаляя ---
+# --- Status: align options, deleting nothing ---
 STATUS_FIELD="$(printf '%s' "$FIELDS_JSON" | jq -c '[.[] | select(.name=="Status")][0] // empty')"
 if [ -z "$STATUS_FIELD" ]; then
-  echo "project-apply: встроенное поле Status не найдено; остановитесь и проверьте проект вручную" >&2; exit 2
+  echo "project-apply: built-in Status field not found; stop and inspect the project manually" >&2; exit 2
 fi
 STATUS_ID="$(printf '%s' "$STATUS_FIELD" | jq -r '.id')"
 STATUS_CURRENT="$(printf '%s' "$STATUS_FIELD" | jq -c '.options // []')"
 STATUS_MERGED="$(merge_options "$STATUS_CURRENT" "$STATUS_DESIRED")"
 if options_differ "$STATUS_CURRENT" "$STATUS_MERGED"; then
-  echo "Status: нужно привести опции к словарю status:* (лишние опции не удаляю)"
+  echo "Status: options must be aligned with the status:* dictionary (extra options are not deleted)"
   [ "$APPLY" -eq 1 ] && update_field_options "$STATUS_ID" "$STATUS_MERGED" "Status" || true
 else
-  echo "Status: опции уже соответствуют словарю"
+  echo "Status: options already match the dictionary"
 fi
 
 # --- Custom fields ---
@@ -172,21 +172,21 @@ while IFS= read -r field; do
   ftype="$(printf '%s' "$field" | jq -r '.dataType')"
   existing="$(printf '%s' "$FIELDS_JSON" | jq -c --arg n "$fname" '[.[] | select(.name==$n)][0] // empty')"
   if [ -z "$existing" ]; then
-    echo "Поле создать: $fname ($ftype)"
+    echo "Field to create: $fname ($ftype)"
     if [ "$APPLY" -eq 1 ]; then
       opts="$(printf '%s' "$field" | jq -c '.options // null')"
       vars="$(jq -n --arg projectId "$PROJECT_ID" --arg name "$fname" --arg dataType "$ftype" --argjson opts "$opts" '{projectId:$projectId,name:$name,dataType:$dataType,opts:$opts}')"
-      if ! resp="$(gql "$CREATE_FIELD_Q" "$vars")"; then echo "project-apply: не удалось создать поле $fname" >&2; exit 2; fi
-      echo "  создано: $fname"
+      if ! resp="$(gql "$CREATE_FIELD_Q" "$vars")"; then echo "project-apply: failed to create field $fname" >&2; exit 2; fi
+      echo "  created: $fname"
     fi
   else
-    echo "Поле уже есть: $fname"
+    echo "Field already exists: $fname"
     if [ "$ftype" = "SINGLE_SELECT" ]; then
       current="$(printf '%s' "$existing" | jq -c '.options // []')"
       desired="$(printf '%s' "$field" | jq -c '.options // []')"
       merged="$(merge_options "$current" "$desired")"
       if options_differ "$current" "$merged"; then
-        echo "  опции нужно дополнить (ID существующих сохраняю)"
+        echo "  options need extending (existing IDs are preserved)"
         [ "$APPLY" -eq 1 ] && update_field_options "$(printf '%s' "$existing" | jq -r '.id')" "$merged" "$fname" || true
       fi
     fi
@@ -195,21 +195,21 @@ done <<EOF_FIELDS
 $(printf '%s' "$DESIRED_FIELDS" | jq -c '.[]')
 EOF_FIELDS
 
-# После полей перечитать карту ID: новые поля нужны видам.
+# After the fields, re-read the ID map: the views need the new fields.
 if ! STATE_RESP="$(gql "$FIELDS_Q" "$ID_VARS")"; then exit 2; fi
 FIELDS_JSON="$(printf '%s' "$STATE_RESP" | jq -c '.data.node.fields.nodes')"
 VIEWS_JSON="$(printf '%s' "$STATE_RESP" | jq -c '.data.node.views.nodes')"
 FIELD_MAP="$(printf '%s' "$FIELDS_JSON" | jq -c 'map({key:.name,value:.id}) | from_entries')"
 
 DESIRED_VIEWS='[
- {"name":"01 Контроль","layout":"TABLE_LAYOUT","filter":"is:issue is:open","visible":["Title","Status","Адресат","Приоритет","Labels","Фаза","Размер","Начата","Срок","Updated","Linked pull requests","Parent issue","Sub-issues progress","Repository"]},
- {"name":"02 Мне — решения и приёмка","layout":"TABLE_LAYOUT","filter":"is:issue is:open label:\"to:owner\"","visible":["Title","Status","Приоритет","Labels","Срок","Updated","Linked pull requests","Repository"]},
- {"name":"03 По адресатам","layout":"TABLE_LAYOUT","filter":"is:issue is:open -label:\"status:blocked\"","visible":["Title","Status","Адресат","Приоритет","Labels","Фаза","Начата","Срок","Updated","Linked pull requests"]},
- {"name":"04 Сроки и зависания","layout":"TABLE_LAYOUT","filter":"is:issue is:open","visible":["Title","Status","Адресат","Приоритет","Начата","Срок","Updated","Labels","Linked pull requests"]},
- {"name":"05 Блокеры и вопросы","layout":"TABLE_LAYOUT","filter":"is:issue is:open label:\"status:blocked\"","visible":["Title","Status","Адресат","Labels","Начата","Updated","Parent issue","Repository"]},
- {"name":"06 Roadmap","layout":"ROADMAP_LAYOUT","filter":"is:issue is:open","visible":["Title","Status","Адресат","Приоритет","Начата","Срок","Labels"]},
- {"name":"07 Завершено","layout":"TABLE_LAYOUT","filter":"is:issue is:closed label:\"status:done\"","visible":["Title","Status","Адресат","Приоритет","Labels","Created","Начата","Завершена","Closed","Linked pull requests","Repository"]},
- {"name":"08 Доска","layout":"BOARD_LAYOUT","filter":"is:issue is:open","visible":["Title","Status","Приоритет","Адресат","Срок","Labels","Linked pull requests"]}
+ {"name":"01 Control","layout":"TABLE_LAYOUT","filter":"is:issue is:open","visible":["Title","Status","Addressee","Priority","Labels","Phase","Size","Started","Due","Updated","Linked pull requests","Parent issue","Sub-issues progress","Repository"]},
+ {"name":"02 Mine — decisions and acceptance","layout":"TABLE_LAYOUT","filter":"is:issue is:open label:\"to:owner\"","visible":["Title","Status","Priority","Labels","Due","Updated","Linked pull requests","Repository"]},
+ {"name":"03 By addressee","layout":"TABLE_LAYOUT","filter":"is:issue is:open -label:\"status:blocked\"","visible":["Title","Status","Addressee","Priority","Labels","Phase","Started","Due","Updated","Linked pull requests"]},
+ {"name":"04 Due dates and stalls","layout":"TABLE_LAYOUT","filter":"is:issue is:open","visible":["Title","Status","Addressee","Priority","Started","Due","Updated","Labels","Linked pull requests"]},
+ {"name":"05 Blockers and questions","layout":"TABLE_LAYOUT","filter":"is:issue is:open label:\"status:blocked\"","visible":["Title","Status","Addressee","Labels","Started","Updated","Parent issue","Repository"]},
+ {"name":"06 Roadmap","layout":"ROADMAP_LAYOUT","filter":"is:issue is:open","visible":["Title","Status","Addressee","Priority","Started","Due","Labels"]},
+ {"name":"07 Completed","layout":"TABLE_LAYOUT","filter":"is:issue is:closed label:\"status:done\"","visible":["Title","Status","Addressee","Priority","Labels","Created","Started","Done","Closed","Linked pull requests","Repository"]},
+ {"name":"08 Board","layout":"BOARD_LAYOUT","filter":"is:issue is:open","visible":["Title","Status","Priority","Addressee","Due","Labels","Linked pull requests"]}
 ]'
 
 UPDATE_VIEW_Q='mutation($viewId:ID!,$name:String!,$layout:ProjectV2ViewLayout!,$filter:String!,$ids:[ID!]!){ updateProjectV2View(input:{viewId:$viewId,name:$name,layout:$layout,filter:$filter,configuration:{visibleFieldIds:$ids}}){ projectV2View { id name } } }'
@@ -222,23 +222,23 @@ while IFS= read -r view; do
   visible="$(printf '%s' "$view" | jq -c '.visible')"
   ids="$(jq -n --argjson map "$FIELD_MAP" --argjson names "$visible" '[ $names[] | $map[.] // empty ]')"
   missing="$(jq -n --argjson map "$FIELD_MAP" --argjson names "$visible" '[ $names[] | select($map[.] == null) ]')"
-  [ "$missing" != "[]" ] && echo "Вид $vname: не найдены поля $missing — пропускаю их в видимости" >&2
+  [ "$missing" != "[]" ] && echo "View $vname: fields not found: $missing — skipped in visibility" >&2
   existing_id="$(printf '%s' "$VIEWS_JSON" | jq -r --arg n "$vname" '[.[] | select(.name==$n)][0].id // empty')"
   if [ -z "$existing_id" ]; then
-    echo "Вид создать: $vname ($vlayout)"
+    echo "View to create: $vname ($vlayout)"
     if [ "$APPLY" -eq 1 ]; then
       vars="$(jq -n --arg projectId "$PROJECT_ID" --arg name "$vname" --arg layout "$vlayout" --argjson ids "$ids" '{projectId:$projectId,name:$name,layout:$layout,ids:$ids}')"
-      if ! resp="$(gql "$CREATE_VIEW_Q" "$vars")"; then echo "project-apply: не удалось создать вид $vname" >&2; exit 2; fi
+      if ! resp="$(gql "$CREATE_VIEW_Q" "$vars")"; then echo "project-apply: failed to create view $vname" >&2; exit 2; fi
       existing_id="$(printf '%s' "$resp" | jq -r '.data.createProjectV2View.projectV2View.id')"
-      echo "  создан: $vname"
+      echo "  created: $vname"
     fi
   else
-    echo "Вид уже есть: $vname"
+    echo "View already exists: $vname"
   fi
   if [ "$APPLY" -eq 1 ] && [ -n "$existing_id" ]; then
     vars="$(jq -n --arg viewId "$existing_id" --arg name "$vname" --arg layout "$vlayout" --arg filter "$vfilter" --argjson ids "$ids" '{viewId:$viewId,name:$name,layout:$layout,filter:$filter,ids:$ids}')"
-    if ! resp="$(gql "$UPDATE_VIEW_Q" "$vars")"; then echo "project-apply: не удалось обновить вид $vname" >&2; exit 2; fi
-    echo "  обновлён layout/filter/видимые поля: $vname"
+    if ! resp="$(gql "$UPDATE_VIEW_Q" "$vars")"; then echo "project-apply: failed to update view $vname" >&2; exit 2; fi
+    echo "  updated layout/filter/visible fields: $vname"
   fi
 done <<EOF_VIEWS
 $(printf '%s' "$DESIRED_VIEWS" | jq -c '.[]')
@@ -246,7 +246,7 @@ EOF_VIEWS
 
 echo
 if [ "$APPLY" -eq 1 ]; then
-  echo "Готово по API. Осталась ручная доводка из PROJECTS-BLUEPRINT §6: сортировки, группировки, колонки Board, оси Roadmap, workflows и README проекта."
+  echo "API part done. Manual finishing remains: sorting, grouping, Board columns, Roadmap axes, workflows, and the project README."
 else
-  echo "Это был план без изменений. Для применения повторите с --apply, затем выполните ручную доводку из PROJECTS-BLUEPRINT §6."
+  echo "That was the plan only. To apply, rerun with --apply, then do the manual finishing."
 fi

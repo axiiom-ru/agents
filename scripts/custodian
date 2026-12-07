@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
-"""custodian — единый вход пилота фоновых агентов непрерывной гигиены (issue #127).
+"""custodian — single entry of the background hygiene agents pilot.
 
-Читает роли `custodians` из проектного оверлея project.json (см. scripts/project_overlay.py),
-для каждой роли запускает её check-команду (существующий скрипт/режим) и сравнивает
-результат с прошлым прогоном (state-файл, по умолчанию `.custodian-state.json` в корне
-канона, в .gitignore). Печатает маркер `👤 NEEDS-HUMAN` ТОЛЬКО при новом расхождении
-с прошлым прогоном; без изменений — тихий `ok`. Первый прогон для роли — базлайн,
-он никогда не кричит.
+Reads the `custodians` roles from the project overlay project.json, runs each
+role's check command (an existing script/mode), and compares the result with the
+previous run (state file, default `.custodian-state.json` at the canon root,
+gitignored). Prints the `👤 NEEDS-HUMAN` marker ONLY on a new deviation from the
+previous run; no change — a quiet `ok`. The first run of a role is the baseline
+and never shouts.
 
-Границы наблюдателя (позиции коллегии #70): custodian только ПЕЧАТАЕТ маркеры —
-не пишет код, не создаёт issues (создание issue — решение координатора) и не трогает
-метки `status:*` / `to:*`. Новый тип узла в schema/bus.json не вводится: маркеры
-`👤 NEEDS-HUMAN` / `📣 PING` / `❓ QUESTION` и обычные метки переиспользуются как есть.
+Observer boundaries: a custodian only PRINTS markers — it writes no code, creates
+no issues (issue creation is a coordinator decision), and touches no `status:*` /
+`to:*` labels. No new node type in schema/bus.json: the `👤 NEEDS-HUMAN` /
+`📣 PING` / `❓ QUESTION` markers and regular labels are reused as-is.
 
-Роли пилота (kind):
-  schema-sentinel  — сверка меток: tests/check_core_labels.py --report-extra (missing+extra);
-  board-gardener   — дрейф борда: scripts/board_link.py --hygiene;
-  doc-linter       — счётчики regression.py (broken/purity/drift) против прошлого прогона;
-  memory-gardener  — гигиена слоя памяти: scripts/memory-lint (бюджет индекса MEMORY.md,
-                     связь индекс↔файлы; канон памяти — docs/MEMORY.md).
+Pilot roles (kind):
+  schema-sentinel  — label check: tests/check_core_labels.py --report-extra (missing+extra);
+  board-gardener   — board drift: scripts/board_link.py --hygiene;
+  doc-linter       — regression.py counters (broken/purity/drift) vs the previous run;
+  memory-gardener  — memory layer hygiene: scripts/memory-lint (MEMORY.md index budget,
+                     index<->files binding).
 
-Режимы: --once (по умолчанию) — один проход по всем ролям; --list — показать роли.
-Крон НЕ настраивается каноном (решение хаба), но скрипт детерминирован и готов к нему.
-Лимит шума: 3 ложных срабатывания роли подряд = роль ставится на паузу владельцем
-(убирается из project.json, см. docs/KNOWLEDGE-BASE.md).
+Modes: --once (default) — one pass over all roles; --list — show the roles.
+Cron is not configured by the canon; the script is deterministic and ready for it.
+Noise limit: 3 false alarms of a role in a row = the owner pauses the role
+(removed from project.json).
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ CHECK_TIMEOUT = 600
 
 
 def run_check(command: str, cwd: Path) -> dict:
-    """Запускает check-команду роли и возвращает машиносравнимый снимок результата."""
+    """Runs the role check command and returns a machine-comparable result snapshot."""
     try:
         proc = subprocess.run(
             command, shell=True, cwd=cwd, text=True,
@@ -54,11 +54,11 @@ def run_check(command: str, cwd: Path) -> dict:
         )
         return {"exit": proc.returncode, "output": f"{proc.stdout}{proc.stderr}"}
     except subprocess.TimeoutExpired:
-        return {"exit": 124, "output": f"custodian: check превысил таймаут {CHECK_TIMEOUT}s\n"}
+        return {"exit": 124, "output": f"custodian: check exceeded the {CHECK_TIMEOUT}s timeout\n"}
 
 
 def snapshot_digest(snapshot: dict) -> str:
-    """Стабильный ключ сравнения прогонов (exit-код + нормализованный вывод)."""
+    """Stable comparison key across runs (exit code + normalized output)."""
     normalized = "\n".join(snapshot["output"].splitlines()).strip()
     return f"exit={snapshot['exit']}\n{normalized}"
 
@@ -76,12 +76,12 @@ def load_state(state_path: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--once", action="store_true", default=True,
-                   help="Один проход по всем ролям (режим по умолчанию; крон настраивается хабом)")
-    p.add_argument("--list", action="store_true", help="Показать роли custodians из оверлея и выйти")
-    p.add_argument("--root", type=Path, default=SCRIPTS.parent, help="Корень канона")
-    p.add_argument("--project-config", type=Path, help="Явный путь к project.json")
+                   help="One pass over all roles (default mode)")
+    p.add_argument("--list", action="store_true", help="Show the custodians roles from the overlay and exit")
+    p.add_argument("--root", type=Path, default=SCRIPTS.parent, help="Canon root")
+    p.add_argument("--project-config", type=Path, help="Explicit project.json path")
     p.add_argument("--state", type=Path, default=None,
-                   help=f"State-файл с прошлыми снимками (по умолчанию <root>/{DEFAULT_STATE_FILE})")
+                   help=f"State file with previous snapshots (default <root>/{DEFAULT_STATE_FILE})")
     args = p.parse_args(argv)
 
     root = args.root.resolve()
@@ -94,14 +94,14 @@ def main(argv: list[str] | None = None) -> int:
     custodians = overlay.get("custodians", [])
     if args.list:
         if not custodians:
-            print("custodian: роли custodians в оверлее не объявлены")
+            print("custodian: no custodians roles declared in the overlay")
             return 0
         for c in custodians:
             cadence = f" (cadence: {c['cadence']})" if c["cadence"] else ""
             print(f"{c['id']}\t{c['kind']}\t{c['check']}{cadence}")
         return 0
     if not custodians:
-        print("custodian: роли custodians в оверлее не объявлены — нечего наблюдать")
+        print("custodian: no custodians roles declared in the overlay — nothing to watch")
         return 0
 
     state_path = args.state if args.state is not None else root / DEFAULT_STATE_FILE
@@ -117,9 +117,9 @@ def main(argv: list[str] | None = None) -> int:
 
         previous = state.get(key)
         if c["kind"] == "memory-gardener" and snapshot["exit"] != 0:
-            # Для memory-gardener любой ненулевой результат — UNHEALTHY, а не
-            # успешный baseline: code 3 значит нет корня, code 1/2 — lint/config FAIL.
-            # Повторяем NEEDS-HUMAN, пока настройка/проверка не станет зелёной.
+            # For memory-gardener any non-zero result is UNHEALTHY, not a successful
+            # baseline: code 3 means no root, code 1/2 a lint/config failure.
+            # Repeat NEEDS-HUMAN until the setup/check goes green.
             alerts += 1
             print(f"{NEEDS_HUMAN} custodian[{key}] ({c['kind']}): UNHEALTHY "
                   f"(exit={snapshot['exit']}; check: {c['check']})")
@@ -127,16 +127,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {line}")
             continue
         if previous is None:
-            # Первый прогон роли — базлайн: фиксируем, молчим (иначе каждый новый
-            # наблюдатель кричал бы сразу при любом состоянии проекта).
-            print(f"custodian: {key} ({c['kind']}) — базлайн зафиксирован, ok")
+            # The first run of a role is the baseline: record it, stay silent (otherwise
+            # every new watcher would shout at once on any project state).
+            print(f"custodian: {key} ({c['kind']}) — baseline recorded, ok")
             continue
         if previous.get("digest") == digest:
             print(f"custodian: {key} ({c['kind']}) — ok")
             continue
 
         alerts += 1
-        print(f"{NEEDS_HUMAN} custodian[{key}] ({c['kind']}): новое расхождение с прошлым прогоном "
+        print(f"{NEEDS_HUMAN} custodian[{key}] ({c['kind']}): new deviation from the previous run "
               f"(check: {c['check']})")
         diff = difflib.unified_diff(
             (previous.get("digest") or "").splitlines(), digest.splitlines(),
@@ -148,11 +148,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         state_path.write_text(json.dumps(new_state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     except OSError as exc:
-        print(f"custodian: не удалось записать state-файл {state_path}: {exc}", file=sys.stderr)
+        print(f"custodian: failed to write the state file {state_path}: {exc}", file=sys.stderr)
         return 2
 
     if alerts:
-        print(f"custodian: {alerts} расхождение(й) — требуется человек (см. маркеры выше)")
+        print(f"custodian: {alerts} deviation(s) — human required (see the markers above)")
         return 1
     return 0
 

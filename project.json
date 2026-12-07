@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "project": {
     "slug": "agents",
-    "repo": "bestdeejay-design/agents",
+    "repo": "axiiom-ru/agents",
     "canon_prefix": ""
   },
   "pool_label": "to:pool",
@@ -60,5 +60,15 @@
       "check": "python3 tests/regression.py",
       "cadence": "daily"
     }
+  ],
+  "banned_names": [
+    "project-owner-org",
+    "reference-client"
+  ],
+  "owner_identities": [
+    "owner@example.com"
+  ],
+  "owner_names": [
+    "Project Owner"
   ]
 }

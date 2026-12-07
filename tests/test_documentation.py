@@ -28,7 +28,7 @@ GREYLIST = (
     "bestdeejay", "lo" + "vii", "ku" + "zyukov", "fono" + "text", "chuwi", "tbank",
     "ax" + "iiom", "192.168", "89.19",
 )
-CYRILLIC = re.compile(r"[А-Яа-яЁё]")
+CYRILLIC = re.compile("[\u0410-\u044f\u0401\u0451]")
 CANON_FILES = (
     "AGENTS.md", "README.md", "STATUS.md", "WORKFLOW.md", "HARNESS.md",
     "MEMORY.md", "BOARD.md", "BUS.md", "OPS.md", "PROTOCOL.md",
@@ -63,11 +63,14 @@ class ColophonTests(unittest.TestCase):
             self.assertTrue(COLOPHON_RE.search(tail), f"no version footer: {p.relative_to(ROOT)}")
 
     def test_footer_versions_stay_within_the_release_line(self):
-        allowed = {("0.1.0", "2026-12-07"), ("0.1.1", "2026-12-07")}
+        # Per-doc versioning after release: every footer is a semver of the 0.1.x
+        # release line dated today. A jump outside the line (1.x, another date) fails.
         versions = set()
         for p in live_md():
             versions.update(re.findall(r"Version ([\d.]+) · (\d{4}-\d{2}-\d{2})", p.read_text(encoding="utf-8")))
-        self.assertLessEqual(versions, allowed, f"{p.relative_to(ROOT) if False else 'unexpected versions'}")
+        for version, date in versions:
+            self.assertTrue(version.startswith("0.1."), f"unexpected version {version}")
+            self.assertEqual("2026-12-07", date)
 
 
 class StatusFreshnessTests(unittest.TestCase):

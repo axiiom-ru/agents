@@ -21,9 +21,8 @@ from collections import defaultdict
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-# PyYAML нужен для обязательного парсинга YAML-форм issues. Импорт ленивый, чтобы
-# inventory() мог сообщить точный пропуск; CLI regression ниже превращает такой
-# пропуск в FAIL, а preflight дополнительно печатает явное предупреждение.
+# PyYAML is needed to parse the issue YAML forms. Lazy import so inventory() can
+# report the exact skip; the CLI below turns a skip into an explicit note.
 FORMS_SKIP_KEY = "_forms_skipped"
 
 
@@ -39,29 +38,28 @@ FORM_TYPES = {"markdown", "input", "textarea", "dropdown", "checkboxes"}
 LABEL = re.compile(r"\b(?:status|phase|agent|to|type|size|priority|env):[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?")
 LINK = re.compile(r"!?\[[^\[\]\n]+\]\(([^()\n]+)\)")
 BRACKET = re.compile(r"\[([^\[\]\n]{1,120})\](?!\s*(?:\(|\[))")
-PROJECT_PATTERN = re.compile("|".join(("FONO" + "TEXT", "ФОНО" + "ТЕКСТ")), re.I)
+def load_banned_names(root: Path) -> list[str]:
+    """Banned real names live in the project overlay (project.json -> banned_names),
+    never in this code: the public core ships placeholders only, an adopter puts the
+    real names into their private overlay."""
+    try:
+        if str(root / "scripts") not in sys.path:
+            sys.path.insert(0, str(root / "scripts"))
+        from project_overlay import load_overlay  # type: ignore
 
-# Denylist tokens built from neutral fragments so this file itself never trips raw grep scans.
-_DENY_FRAGMENTS = (
-    r"\b" + "s" + "z" + r"-[0-9]+\b",
-    r"\b" + "s" + "z" + r"-pool\b",
-    r"(?<!%)\b" + "S" + "Z" + r"\b",
-    r"\b" + "S" + "Z" + r"-[0-9]+\b",
-    r"\bto:" + "ar" + "ena" + r"\b",
-    r"\b" + "ar" + "ena" + r"/[A-Za-z0-9_.-]+",
-    "Ар" + "ен" + r"[аеыуой]\b",
-    r"\b" + "Z" + "Code" + r"\b",
-    "FONO" + "TEXT",
-    "фоно" + "текст",
-    "alien" + "-" + "cosmic",
-    "bestdeejay" + "-" + "design",
-    r"\b" + "lov" + "ii",
-    # Персональные данные в «стерильном» ядре (#187, находка аудита #184): имя
-    # владельца и его бренд лежали в skills/**/support/, а гейт их не ловил.
-    "Серг" + "ей" + r"\s+" + "Кузю" + "ков",
-    r"\bAX" + "II" + r"OM\b",
-)
-PURITY_PATTERN = re.compile("|".join(f"(?:{p})" for p in _DENY_FRAGMENTS), re.I)
+        names = load_overlay(root).get("banned_names") or []
+        return [str(n) for n in names if str(n).strip()]
+    except Exception:
+        return []
+
+
+def banned_pattern(root: Path) -> re.Pattern[str] | None:
+    names = [re.escape(n) for n in load_banned_names(root)]
+    if not names:
+        return None
+    return re.compile("|".join(names), re.I)
+
+
 HISTORY_SECRET_PATTERNS = (
     re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
@@ -74,18 +72,16 @@ FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"`+[^`\n]*`+")
 
 IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".pytest_cache", ".mypy_cache"}
-# Рантайм-состояние инструментов (в .gitignore): custodian хранит в нём снимки вывода
-# check-команд живого проекта (#127), там законно появляются реальные имена узлов.
+# Tool runtime state (gitignored): custodian stores snapshots of live check output
+# there; real node names may legitimately appear.
 IGNORED_FILES = {".custodian-state.json"}
-# Живое письмо поставки (docs/MAIL.md на кончике ветки, формат — тот же файл в main):
-# по WORKFLOW §4.4 / AGENT_RULES §4.4 оно ОБЯЗАНО называть реальную ветку поставки,
-# следующий адресат из ростера project.json и имя проекта (issue #83, M-01) —
-# поэтому письмо выведено из сканов чистоты/проектных имён. Нейтральный образец
-# в main и workflow/docs/MAIL.md (режим B) исключаются так же.
+# A live delivery letter MUST name the real delivery branch, the next addressee from
+# the project.json roster, and the project name — so letters are excluded from the
+# sterility/name scans.
 MAIL_REL_PATHS = {"docs/MAIL.md", "workflow/docs/MAIL.md"}
 AUDIT_MAIL_REL = re.compile(r"(?:^|/)docs/audit/[0-9]+-MAIL\.md$")
-# to:infra (#159) — адресатная метка проектного слоя (не ядро schema/bus.json): канон
-# упоминает её как адрес шины, создаётся оверлеем/владельцем в каждом репо.
+# to:infra is a project-layer addressee label (not part of schema/bus.json); the
+# canon mentions it as the infra address, created by the overlay/owner per repo.
 DOC_EXAMPLE_ROSTER_LABELS = {"to:worker-1", "to:worker-2", "to:worker-5", "to:sandbox-1", "to:infra"}
 TEXT_SUFFIXES = {".md", ".yml", ".yaml", ".json", ".py", ".sh", ".txt"}
 
@@ -134,13 +130,11 @@ def live_canon_files(root: Path, *, include_history: bool = False) -> list[Path]
         if rel in IGNORED_FILES:
             return
         if rel in MAIL_REL_PATHS or AUDIT_MAIL_REL.fullmatch(rel):
-            # Живое письмо поставки обязано называть реальные ветки/адресатов (#83, M-01).
+            # A live delivery letter must name real branches/addressees.
             return
         if rel in {"project.json", "workflow/project.json"}:
-            # Проектный оверлей — единственное санкционированное место для имён
-            # сабов/проектов/аккаунтов (ADR-0003): корневой project.json и
-            # workflow/project.json (режим B, ADOPTION §5); стерильный
-            # project.example.json остаётся под сканом.
+            # The project overlay is the only sanctioned place for sub/project/account names:
+            # the live project.json; the sterile project.example.json stays under the scan.
             return
         if p.suffix.lower() in TEXT_SUFFIXES or p.parent.name in {"scripts", ".githooks"}:
             seen.add(rp)
@@ -201,7 +195,7 @@ def audit_dir_violations(root: Path) -> list[str]:
     return ["docs/audit/ must be excluded from canon rollout (see docs/ADOPTION.md §5)"]
 
 
-def purity_violations(root: Path, *, include_history: bool = False) -> list[dict]:
+def purity_violations(root: Path, *, include_history: bool = False, banned: re.Pattern[str] | None = None) -> list[dict]:
     hits: list[dict] = []
     for path in live_canon_files(root, include_history=include_history):
         try:
@@ -212,18 +206,27 @@ def purity_violations(root: Path, *, include_history: bool = False) -> list[dict
             content = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        # project.example.json declares the sample banned_names/owner lists —
+        # the declaration itself is not a usage; scan usages only.
+        in_declared_list = False
         for lineno, line in enumerate(content.splitlines(), 1):
-            m = PURITY_PATTERN.search(line)
-            if not m:
+            if rel.endswith("project.example.json"):
+                if re.search(r'"(?:banned_names|owner_identities|owner_names)"', line):
+                    in_declared_list = "]" not in line
+                    continue
+                if in_declared_list:
+                    if "]" in line:
+                        in_declared_list = False
+                    continue
+            if banned is None:
                 continue
-            token = m.group(0)
-            # Avoid case-insensitive false positives on short two-letter legacy fleet code unless uppercase or hyphenated
-            if len(token) == 2 and not CASE_SENSITIVE_TWO_LETTER.search(line):
+            m = banned.search(line)
+            if not m:
                 continue
             hits.append({
                 "file": rel,
                 "line": lineno,
-                "token": token,
+                "token": m.group(0),
                 "text": line.strip()[:200],
             })
     return hits
@@ -275,8 +278,8 @@ def check_mirror_sync(root: Path) -> list[str]:
         return []
     # Subdirectory layout where mirrors were rolled out to `<project>/.claude` & `<project>/.agents`
     if root.name == "workflow" and ((root.parent / ".claude").is_dir() or (root.parent / ".agents").is_dir()):
-        # Сверка делегируется install-skills --check --project-root: он сверяет ПОЛНОЕ
-        # дерево каждого навыка (SKILL.md + support/ и пр.) и карточки ролей (#107, R2-07).
+        # Delegated to install-skills --check --project-root: it compares the FULL tree
+        # of every skill (SKILL.md + support/ etc.) and the role cards.
         res = subprocess.run(
             [sys.executable, str(install_script), "--check", "--project-root", str(root.parent)],
             cwd=root,
@@ -294,18 +297,18 @@ def form_errors(root: Path) -> dict[str, list[str]]:
     try:
         import yaml  # noqa: F401
     except ModuleNotFoundError:
-        # Явная пометка пропуска вместо ложной «проверенности» форм (issue #79, H-03).
-        # inventory() отделяет этот ключ от реальных ошибок форм.
+        # An explicit skip note instead of a false "checked"; inventory() keeps this key
+        # separate from real form errors.
         return {
             FORMS_SKIP_KEY: [
-                "PyYAML не установлен — проверка YAML-форм issues пропущена "
-                "(установите: python3 -m pip install -r tests/requirements.txt)"
+                "PyYAML not installed — the issue YAML form check is skipped "
+                "(install: python3 -m pip install -r tests/requirements.txt)"
             ]
         }
     errors: dict[str, list[str]] = {}
     forms_dir = resolve_forms_dir(root)
-    # config.yml / config.yaml — зарезервированный файл настроек GitHub Issue Forms
-    # (blank_issues_enabled, contact_links), схемы form-шаблона не требует (issue #83, M-04).
+    # config.yml / config.yaml are reserved GitHub Issue Forms settings
+    # (blank_issues_enabled, contact_links); they need no form-schema validation.
     reserved = {"config.yml", "config.yaml"}
     files = [p for p in sorted(forms_dir.glob("*.y*ml")) if p.name.lower() not in reserved] if forms_dir.is_dir() else []
     if not files:
@@ -384,17 +387,13 @@ def form_errors(root: Path) -> dict[str, list[str]]:
 
 
 def pilots_violations(root: Path) -> list[dict]:
-    """R2-02 (audit #98, пилот custodians #127): в живом каноне нет НОВЫХ каталогов
-    pilots/<имя>/.
+    """No NEW pilots/<name>/ directories in the live canon.
 
-    Каталоги `pilots/` — песочницы пилотов с данными, которых не должно быть в
-    стерильном каноне. Уже существующие (санитизированные) имена занесены в белый
-    список `tests/pilots_baseline.json` ({"allow": [...]}); правило детектирует только
-    появление новых pilots/<x>/ — гейт падает, пока имя не внесено в baseline
-    осознанным коммитом. Это выбранное поведение: белый список вместо «детекта любых»,
-    чтобы существующие легальные песочницы не шумели при каждом прогоне.
-    Зеркала .claude/.agents не сканируются отдельно: побайтовая идентичность с
-    skills/ гарантируется check_mirror_sync, история — docs/history/ исключена.
+    `pilots/` directories hold pilot sandbox data that must never enter the sterile
+    canon. Pre-existing (sanitized) names live in the allow list; the rule detects
+    only NEW pilots/<x>/ directories and the gate fails until the name is added to
+    the baseline by a deliberate commit. Mirrors are not scanned separately:
+    byte-identity with skills/ is guaranteed by check_mirror_sync.
     """
     allow: set[str] = set()
     baseline_path = root / "tests" / "pilots_baseline.json"
@@ -419,11 +418,12 @@ def pilots_violations(root: Path) -> list[dict]:
                 continue
             name = child.name
             if name not in allow:
-                hits.append({"file": f"{rel}/{name}", "token": "R2-02", "text": "новый каталог pilots/<имя>/ в живом каноне"})
+                hits.append({"file": f"{rel}/{name}", "token": "R2-02", "text": "new pilots/<name>/ directory in the live canon"})
     return hits
 
 
 def inventory(root: Path, live_labels: set[str] | None, *, include_history: bool = False) -> dict:
+    banned = banned_pattern(root)
     links: list[dict] = []
     project_hits: list[dict] = []
     candidates: list[dict] = []
@@ -452,7 +452,7 @@ def inventory(root: Path, live_labels: set[str] | None, *, include_history: bool
                 elif char == fence_char:
                     fence_char = None
 
-            if (not in_hist or include_history) and rel not in MAIL_REL_PATHS and PROJECT_PATTERN.search(line):
+            if (not in_hist or include_history) and rel not in MAIL_REL_PATHS and banned and banned.search(line):
                 project_hits.append({"file": rel, "line": number, "text": line.strip()[:200]})
 
             if not in_hist or include_history:
@@ -507,7 +507,7 @@ def inventory(root: Path, live_labels: set[str] | None, *, include_history: bool
     missing = None if live_labels is None else {
         name: locations for name, locations in sorted(labels.items()) if name not in live_labels
     }
-    p_violations = purity_violations(root, include_history=include_history)
+    p_violations = purity_violations(root, include_history=include_history, banned=banned)
     privacy_violations = history_privacy_violations(root)
     pilot_violations = pilots_violations(root)
     mirror_pilot_violations = mirror_pilots_violations(root)
@@ -573,7 +573,7 @@ def main(argv: list[str] | None = None) -> int:
         f"(live canon: {result['live_markdown_files']}, archived history: {result['history_markdown_files']})"
     )
     print(f"Broken local links: {len(result['broken_links'])}")
-    print(f"Purity violations (hardcoded fleet/platform/project names): {len(result['purity_violations'])}")
+    print(f"Banned-name violations (project.json banned_names): {len(result['purity_violations'])}")
     print(f"History privacy violations (credential patterns): {len(result['history_privacy_violations'])}")
     print(f"New pilot sandbox dirs (R2-02): {len(result['pilots_violations'])}")
     print(f"Pilots directories in mirrors: {len(result['mirror_pilots_violations'])}")

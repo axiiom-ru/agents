@@ -1,14 +1,15 @@
-"""tests/test_memory_lint.py — scripts/memory-lint: резолв корня, автопоиск, гигиена индекса.
+"""tests/test_memory_lint.py — scripts/memory-lint: root resolve, auto-discovery, index hygiene.
 
-Слой памяти (docs/MEMORY.md, правки по независимому ревью): линтер обязан
-1) резолвить корень ЕДИНЫМ порядком (--root > ZCODE_MEMORY_ROOT > memory_root >
-   автопоиск memory_base+project.slug) — тому же порядку делегирует preflight;
-2) ловить строки индекса вне слоёв canon/active/archive и выход за корень памяти;
-3) держать коды выхода 0/1/2/3 (3 = память не настроена: для watcher-memory это
-   сигнал «роль не работает», для preflight — честное memory=off).
+The memory layer: the linter must
+1) resolve the root in ONE fixed order (--root > ZCODE_MEMORY_ROOT > memory_root >
+   auto-discovery memory_base+project.slug) — preflight delegates to the same order;
+2) catch index lines outside the canon/active/archive layers and escapes beyond
+   the memory root;
+3) hold exit codes 0/1/2/3 (3 = memory not configured: for watcher-memory a
+   "role is down" signal, for preflight an honest memory=off).
 
-Фикстуры — временные каталоги; оверлей передаётся через --project-config,
-чтобы тесты не зависели от реальной памяти/конфигурации хоста.
+Fixtures are temporary directories; the overlay is passed via --project-config,
+so the tests never depend on real host memory/configuration.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ if str(SCRIPTS) not in sys.path:
 
 
 def run_lint(*flags: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    """Прогон линтера в чистом окружении (без ZCODE_MEMORY_ROOT/AGENT_PROJECT_CONFIG хоста)."""
+    """Run the linter in a clean environment (no host ZCODE_MEMORY_ROOT/AGENT_PROJECT_CONFIG)."""
     env = os.environ.copy()
     env.pop("ZCODE_MEMORY_ROOT", None)
     env.pop("AGENT_PROJECT_CONFIG", None)
@@ -53,23 +54,23 @@ def write_cfg(directory: Path, **extra) -> Path:
 
 
 def make_memory(base: Path, name: str = "demo-a1b2c3d4e5f60708") -> Path:
-    """Корень памяти с корректным индексом; возвращает путь корня."""
+    """Memory root with a valid index; returns the root path."""
     root = base / "projects" / name / "memory"
     (root / "canon").mkdir(parents=True)
     (root / "active").mkdir()
     (root / "archive" / "2026-11").mkdir(parents=True)
-    (root / "canon" / "rule-a.md").write_text("# Правило A\n", encoding="utf-8")
-    (root / "active" / "test.md").write_text("# Заметка\n", encoding="utf-8")
-    (root / "archive" / "2026-11" / "old.md").write_text("# Архив\n", encoding="utf-8")
+    (root / "canon" / "rule-a.md").write_text("# Rule A\n", encoding="utf-8")
+    (root / "active" / "test.md").write_text("# Note\n", encoding="utf-8")
+    (root / "archive" / "2026-11" / "old.md").write_text("# Archive\n", encoding="utf-8")
     (root / "MEMORY.md").write_text(
-        "- canon/rule-a.md — правило A\n- active/test.md — рабочие заметки test\n",
+        "- canon/rule-a.md — rule A\n- active/test.md — working notes test\n",
         encoding="utf-8",
     )
     return root
 
 
 class MemoryRootResolutionTest(unittest.TestCase):
-    """Единый порядок: --root > ZCODE_MEMORY_ROOT > memory_root > memory_base+slug."""
+    """Fixed order: --root > ZCODE_MEMORY_ROOT > memory_root > memory_base+slug."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="memlint-res-"))
@@ -101,19 +102,19 @@ class MemoryRootResolutionTest(unittest.TestCase):
 
     def test_autodiscovery_single_candidate(self):
         root = make_memory(self.tmp / "base")  # base/projects/demo-.../memory
-        # Второй кандидат без MEMORY.md игнорируется автопоиском.
+        # A second candidate without MEMORY.md is ignored by auto-discovery.
         (self.tmp / "base" / "projects" / "demo-ffffffffffffffff" / "memory" / "canon").mkdir(parents=True)
         cfg = write_cfg(self.tmp, memory_base=str(self.tmp / "base"))
         res = run_lint("--project-config", str(cfg))
         self.assertEqual(0, res.returncode, res.stderr or res.stdout)
-        self.assertIn("автопоиск", res.stdout)
+        self.assertIn("auto-discovery", res.stdout)
 
     def test_autodiscovery_none_is_exit_3(self):
         (self.tmp / "base" / "projects").mkdir(parents=True)
         cfg = write_cfg(self.tmp, memory_base=str(self.tmp / "base"))
         res = run_lint("--project-config", str(cfg))
         self.assertEqual(3, res.returncode)
-        self.assertIn("корень памяти не задан", res.stderr)
+        self.assertIn("memory root not set", res.stderr)
 
     def test_autodiscovery_ambiguous_is_exit_2(self):
         base = self.tmp / "base"
@@ -122,24 +123,24 @@ class MemoryRootResolutionTest(unittest.TestCase):
         cfg = write_cfg(self.tmp, memory_base=str(base))
         res = run_lint("--project-config", str(cfg))
         self.assertEqual(2, res.returncode)
-        self.assertIn("несколько корней", res.stderr)
+        self.assertIn("several memory roots", res.stderr)
 
     def test_unconfigured_is_exit_3(self):
         cfg = write_cfg(self.tmp)
         res = run_lint("--project-config", str(cfg))
         self.assertEqual(3, res.returncode)
-        self.assertIn("корень памяти не задан", res.stderr)
+        self.assertIn("memory root not set", res.stderr)
 
     def test_base_flag_autodiscovery_without_overlay(self):
         root = make_memory(self.tmp / "base")
-        cfg = write_cfg(self.tmp)  # оверлей без memory-полей
+        cfg = write_cfg(self.tmp)  # overlay without memory fields
         res = run_lint("--project-config", str(cfg),
                        "--base", str(self.tmp / "base"), "--slug", "demo")
         self.assertEqual(0, res.returncode, res.stderr or res.stdout)
 
 
 class MemoryHygieneTest(unittest.TestCase):
-    """Гигиена корня: коды 0/1, валидация путей индекса, посторонние каталоги."""
+    """Root hygiene: codes 0/1, index path validation, foreign directories."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="memlint-hyg-"))
@@ -155,49 +156,49 @@ class MemoryHygieneTest(unittest.TestCase):
         self.assertIn("MEMORY OK", res.stdout)
 
     def test_note_without_index_line(self):
-        (self.root / "active" / "fresh.md").write_text("# Новая\n", encoding="utf-8")
+        (self.root / "active" / "fresh.md").write_text("# Fresh\n", encoding="utf-8")
         res = run_lint("--project-config", str(self.cfg))
         self.assertEqual(1, res.returncode)
-        self.assertIn("без строки индекса", res.stderr)
+        self.assertIn("without an index line", res.stderr)
 
     def test_index_line_without_file(self):
         (self.root / "MEMORY.md").write_text(
-            "- canon/rule-a.md — A\n- active/test.md — t\n- canon/ghost.md — нет файла\n",
+            "- canon/rule-a.md — A\n- active/test.md — t\n- canon/ghost.md — no file\n",
             encoding="utf-8",
         )
         res = run_lint("--project-config", str(self.cfg))
         self.assertEqual(1, res.returncode)
-        self.assertIn("без файла", res.stderr)
+        self.assertIn("without a file", res.stderr)
 
     def test_out_of_layer_index_path_is_error(self):
         (self.root / "notes").mkdir()
         (self.root / "notes" / "x.md").write_text("x\n", encoding="utf-8")
         (self.root / "MEMORY.md").write_text(
-            "- canon/rule-a.md — A\n- active/test.md — t\n- notes/x.md — вне слоёв\n",
+            "- canon/rule-a.md — A\n- active/test.md — t\n- notes/x.md — outside the layers\n",
             encoding="utf-8",
         )
         res = run_lint("--project-config", str(self.cfg))
         self.assertEqual(1, res.returncode)
-        self.assertIn("вне слоёв", res.stderr)
-        self.assertIn("каталог вне слоёв", res.stderr)
+        self.assertIn("outside the canon/active/archive layers", res.stderr)
+        self.assertIn("directory outside canon/active/archive", res.stderr)
 
     def test_escape_outside_root_is_error(self):
         (self.root / "MEMORY.md").write_text(
-            "- canon/rule-a.md — A\n- ../../outside.md — побег\n",
+            "- canon/rule-a.md — A\n- ../../outside.md — escape\n",
             encoding="utf-8",
         )
         res = run_lint("--project-config", str(self.cfg))
         self.assertEqual(1, res.returncode)
-        self.assertIn("выход за MEMORY_ROOT", res.stderr)
+        self.assertIn("escaping MEMORY_ROOT", res.stderr)
 
     def test_budget_overflow_is_error(self):
         (self.root / "MEMORY.md").write_text(
-            "\n".join(f"- canon/rule-a.md — заметка {i}" for i in range(41)) + "\n",
+            "\n".join(f"- canon/rule-a.md — note {i}" for i in range(41)) + "\n",
             encoding="utf-8",
         )
         res = run_lint("--project-config", str(self.cfg))
         self.assertEqual(1, res.returncode)
-        self.assertIn("бюджет строк", res.stderr)
+        self.assertIn("line budget", res.stderr)
 
     def test_index_line_requires_em_dash_and_nonempty_description(self):
         (self.root / "MEMORY.md").write_text(
@@ -206,7 +207,7 @@ class MemoryHygieneTest(unittest.TestCase):
         )
         res = run_lint("--project-config", str(self.cfg))
         self.assertEqual(1, res.returncode)
-        self.assertIn("строка не формата", res.stderr)
+        self.assertIn("format", res.stderr)
 
     def test_symlink_target_outside_memory_root_is_error(self):
         outside = self.tmp / "outside.md"
@@ -215,20 +216,20 @@ class MemoryHygieneTest(unittest.TestCase):
         try:
             link.symlink_to(outside)
         except (OSError, NotImplementedError) as exc:
-            self.skipTest(f"symlink недоступен в этой среде: {exc}")
+            self.skipTest(f"symlinks unavailable in this environment: {exc}")
         (self.root / "MEMORY.md").write_text(
-            "- canon/rule-a.md — правило A\n"
-            "- active/test.md — рабочие заметки\n"
-            "- canon/outside-link.md — ссылка наружу\n",
+            "- canon/rule-a.md — rule A\n"
+            "- active/test.md — working notes\n"
+            "- canon/outside-link.md — outside link\n",
             encoding="utf-8",
         )
         res = run_lint("--project-config", str(self.cfg))
         self.assertEqual(1, res.returncode)
-        self.assertIn("symlink выходит за MEMORY_ROOT", res.stderr)
+        self.assertIn("symlink escapes MEMORY_ROOT", res.stderr)
 
 
 class MemoryBaseOverlayFieldTest(unittest.TestCase):
-    """Оверлей принимает memory_base (базовый каталог CLI для автопоиска корня)."""
+    """The overlay accepts memory_base (the CLI base directory for root auto-discovery)."""
 
     def test_validate_accepts_memory_root_and_base(self):
         from project_overlay import validate_and_normalize

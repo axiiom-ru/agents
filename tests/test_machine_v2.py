@@ -64,7 +64,8 @@ class PurityGateTests(unittest.TestCase):
             copy = Path(tmp) / "canon"
             shutil = __import__("shutil")
             shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
-            leaked = "bestdeejay" + "-design"
+            overlay = json.loads((copy / "project.json").read_text(encoding="utf-8"))
+            leaked = overlay["banned_names"][0]
             (copy / "README.md").write_text(f"leaked: {leaked}\n", encoding="utf-8")
             res = run([sys.executable, str(copy / "tests" / "regression.py"), "--root", str(copy)])
             self.assertEqual(1, res.returncode)
@@ -136,7 +137,8 @@ class IdentityGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="identity-owner-") as tmp:
             repo = self._repo(Path(tmp))
             base = self._base(repo)
-            owner_email = "bestdeejay" + "@gmail.com"
+            overlay = json.loads((ROOT / "project.json").read_text(encoding="utf-8"))
+            owner_email = overlay["owner_identities"][0]
             self._commit_as(repo, "Owner", owner_email, "WORKFLOW.md", "owner edit\n")
             errors, _ = preflight.check_agent_identity(base, cwd=repo)
             self.assertTrue(any("owner identity" in e for e in errors), errors)

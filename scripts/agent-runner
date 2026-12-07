@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""agent-runner — внешний тонкий диспетчер парковки и изолированных git worktree (ADR-0002).
+"""agent-runner — external thin dispatcher of parking and isolated git worktrees.
 
-Паттерн OpenAI Symphony / Orchestrator:
-- в ожидании LLM-сессия НЕ запущена (0 токенов простоя, 0 протухания контекста);
-- опрос очереди открытых status:ready задач через gh api с ETag-кэшем (304 не жжёт rate limit);
-- фильтрация по адресуемости (to:*), функции (agent:*) и отсутствию открытых Depends on: #N;
-- захват задачи штатным scripts/wait-signal --claim ... --claim-as ...;
-- создание изолированного git worktree от свежего origin/main, активация .githooks/pre-push,
-  сборка стартового SPAWN_BRIEF.md через scripts/spawn-pack и (опционально) запуск CLI агента.
+Pattern: while waiting, the LLM session is NOT running (0 idle tokens, 0 context
+rot); the queue of open status:ready tasks is polled via gh api with an ETag cache
+(304 does not burn the rate limit); filtering by addressability (to:*), function
+(agent:*) and no open "Depends on: #N"; task capture via the standard
+scripts/wait-signal --claim ... --claim-as ...; an isolated git worktree is created
+from fresh origin/main, .githooks/pre-push is activated, the SPAWN_BRIEF.md start
+pack is built via scripts/spawn-pack, and (optionally) a CLI agent is launched.
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def detect_repo(explicit: str, overlay_repo: str = "") -> str:
     m = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", rem)
     if m:
         return m.group(1)
-    raise RuntimeError("не удалось определить owner/repo; передайте --repo owner/repo")
+    raise RuntimeError("cannot determine owner/repo; pass --repo owner/repo")
 
 
 def fetch_json_etag(endpoint: str, state_dir: Path) -> list | dict:
@@ -66,7 +66,7 @@ def fetch_json_etag(endpoint: str, state_dir: Path) -> list | dict:
     res = sh(cmd, check=False)
     raw = res.stdout
     if not raw:
-        raise RuntimeError(f"gh api вернул пустой ответ по {endpoint}: {res.stderr.strip()}")
+        raise RuntimeError(f"gh api returned an empty response for {endpoint}: {res.stderr.strip()}")
 
     parts = raw.split("\r\n\r\n", 1)
     if len(parts) < 2:
@@ -88,7 +88,7 @@ def fetch_json_etag(endpoint: str, state_dir: Path) -> list | dict:
                 break
         body_file.write_text(body_raw, encoding="utf-8")
         return json.loads(body_raw)
-    raise RuntimeError(f"HTTP {status} при запросе {endpoint}: {res.stderr.strip()}")
+    raise RuntimeError(f"HTTP {status} on {endpoint}: {res.stderr.strip()}")
 
 
 def unresolved_dependencies(repo: str, body: str, state_dir: Path) -> list[int]:
@@ -106,11 +106,11 @@ def unresolved_dependencies(repo: str, body: str, state_dir: Path) -> list[int]:
 
 
 def native_blocked_by(repo: str, num: int, state_dir: Path) -> list[int]:
-    """Нативные GitHub blocked-by зависимости (если endpoint недоступен — считаем данных нет)."""
+    """Native GitHub blocked-by dependencies (endpoint unavailable = treat as no data)."""
     try:
         data = fetch_json_etag(f"repos/{repo}/issues/{num}/dependencies/blocked_by", state_dir)
     except RuntimeError as exc:
-        print(f"agent-runner WARN: native blocked-by недоступен для #{num}: {exc}", file=sys.stderr)
+        print(f"agent-runner WARN: native blocked-by unavailable for #{num}: {exc}", file=sys.stderr)
         return []
     if not isinstance(data, list):
         return []
@@ -131,17 +131,17 @@ def issue_size(issue: dict) -> str:
 
 
 def collegium_refusal(num: int, size: str) -> str:
-    """Отказ брать size:M/L в кодинг без коллегии (AUDIT-REPORT-69 B-04, WORKFLOW.md §6.1)."""
+    """Refuse to take size:M/L straight to coding without the collegium."""
     researcher = (", researcher" if size == "L" else "")
     return (
-        f"agent-runner REFUSED #{num} (size:{size}): задачи M/L не берутся сразу в кодинг executor — "
-        f"обход гейта коллегии CONCLUSION/GATE OPEN запрещён (WORKFLOW.md §6.1, ADR-0002).\n"
-        f"Инструкция координатору:\n"
-        f"  1. Соберите пакеты первой волны: python3 scripts/spawn-pack --role auditor --auto "
-        f"--size {size} --issue {num} (и так же --role reviewer{researcher} --auto).\n"
-        f"  2. Запустите сабов первой волны, получите AUDIT_PACK/SPEC_PACK/REVIEWER_KICK и дайте гейт CONCLUSION/GATE OPEN.\n"
-        f"  3. Либо перезапустите agent-runner с --with-collegium: он соберёт первую волну пакетов сам "
-        f"(executor-фаза стартует только после GATE OPEN)."
+        f"agent-runner REFUSED #{num} (size:{size}): M/L tasks never go straight to executor coding — "
+        f"bypassing the CONCLUSION/GATE OPEN collegium gate is forbidden.\n"
+        f"Coordinator instructions:\n"
+        f"  1. Build wave-1 packs: python3 scripts/spawn-pack --role auditor --auto "
+        f"--size {size} --issue {num} (same for --role reviewer{researcher} --auto).\n"
+        f"  2. Run the wave-1 subs, collect AUDIT_PACK/SPEC_PACK/REVIEWER_KICK, pass the CONCLUSION/GATE OPEN gate.\n"
+        f"  3. Or rerun agent-runner with --with-collegium: it assembles the wave-1 packs itself "
+        f"(the executor phase starts only after GATE OPEN)."
     )
 
 
@@ -163,7 +163,7 @@ def find_eligible_issues(
         statuses = [l for l in lbls if l.startswith("status:")]
         tos = [l for l in lbls if l.startswith("to:")]
         agents = [l for l in lbls if l.startswith("agent:")]
-        # Жёсткая гигиена шины: ровно один status:ready, ровно один to:*, обязательный agent:*
+        # Strict bus hygiene: exactly one status:ready, exactly one to:*, mandatory agent:*
         if statuses != ["status:ready"] or len(tos) != 1 or not agents:
             continue
         if tos[0] not in allowed_to:
@@ -174,7 +174,7 @@ def find_eligible_issues(
             continue
         if native_blocked_by(repo, item["number"], state_dir):
             continue
-        # Гейт коллегии (AUDIT-REPORT-69 B-04): M/L не идут сразу в кодинг executor.
+        # Collegium gate: M/L never go straight to executor coding.
         size = issue_size(item)
         item["_size"] = size
         item["_collegium_gate"] = size in COLLEGIUM_SIZES and not with_collegium
@@ -228,12 +228,12 @@ def prepare_worktree(issue: dict, worktree_root: Path, env_skills: list[str] | N
             spawn_cmd.extend(["--env-skills", ",".join(env_skills)])
         res = sh(spawn_cmd, check=False)
         if res.returncode != 0:
-            raise RuntimeError(f"spawn-pack ({role}) упал для #{num}: {res.stderr.strip() or res.stdout.strip()}")
+            raise RuntimeError(f"spawn-pack ({role}) failed for #{num}: {res.stderr.strip() or res.stdout.strip()}")
 
     if size in COLLEGIUM_SIZES:
-        # Гейт коллегии (B-04): первая волна = пакеты AUDIT_PACK/SPEC_PACK/REVIEWER_KICK,
-        # а не кодинг executor. Без --allow-incomplete: executor-фаза стартует только
-        # после GATE OPEN координатора с полным пакетом коллегии.
+        # Collegium gate: wave 1 = AUDIT_PACK/SPEC_PACK/REVIEWER_KICK packs, not executor
+        # coding. Without --allow-incomplete the executor phase starts only after the
+        # coordinator's GATE OPEN with the full collegium pack.
         spawn("auditor", "", wt_dir / "SPAWN_BRIEF-AUDITOR.md", auto=True)
         if size == "L":
             spawn("researcher", "", wt_dir / "SPAWN_BRIEF-RESEARCHER.md", auto=True)
@@ -241,22 +241,22 @@ def prepare_worktree(issue: dict, worktree_root: Path, env_skills: list[str] | N
         gate_path = wt_dir / "SPAWN_BRIEF-GATE.md"
         packs = "AUDIT_PACK + SPEC_PACK + REVIEWER_KICK"
         gate_path.write_text(
-            f"# #GATE OPEN — задачa #{num} (size:{size})\n\n"
-            f"Executor-фаза ЗАБЛОКИРОВАНА до гейта координатора (WORKFLOW.md §6.1, ADR-0002).\n\n"
-            f"1. Координатор запускает первую волну по готовым пакетам в этом worktree:\n"
+            f"# GATE OPEN pending — task #{num} (size:{size})\n\n"
+            f"The executor phase is BLOCKED until the coordinator's gate.\n\n"
+            f"1. The coordinator runs wave 1 from the ready packs in this worktree:\n"
             f"   SPAWN_BRIEF-AUDITOR.md, {'SPAWN_BRIEF-RESEARCHER.md, ' if size == 'L' else ''}SPAWN_BRIEF-REVIEWER.md.\n"
-            f"2. Координатор ждёт гейт CONCLUSION и даёт явный маркер GATE OPEN с пакетами: {packs}.\n"
-            f"3. Только после GATE OPEN собрать executor-промпт (БЕЗ --allow-incomplete):\n\n"
+            f"2. The coordinator waits for the CONCLUSION gate and posts an explicit GATE OPEN marker with the packs: {packs}.\n"
+            f"3. Only after GATE OPEN, assemble the executor prompt (NO --allow-incomplete):\n\n"
             f"```\n"
             f"python3 scripts/spawn-pack --role executor --auto --size {size} --issue {num} \\\n"
             f"  --audit-file AUDIT_PACK.md --spec-file SPEC_PACK.md --kick-file REVIEWER_KICK.md \\\n"
             f"  --output SPAWN_BRIEF.md\n"
             f"```\n\n"
-            f"Запуск executor до GATE OPEN = поставка не признаётся и возвращается.\n",
+            f"Starting the executor before GATE OPEN = the delivery is not recognized and is returned.\n",
             encoding="utf-8",
         )
     else:
-        # size:S — прежний Fast-Track: executor сразу, с --allow-incomplete.
+        # size:S — the usual Fast-Track: executor immediately, with --allow-incomplete.
         spawn("executor", "clean-execution,bus-delivery", wt_dir / "SPAWN_BRIEF.md", allow_incomplete=True)
     brief_path.unlink(missing_ok=True)
     return wt_dir, branch
@@ -282,21 +282,21 @@ def cleanup_closed_worktrees(repo: str, worktree_root: Path, state_dir: Path) ->
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--repo", default="", help="Репозиторий owner/repo")
-    p.add_argument("--project-config", type=Path, help="Явный путь к project.json")
-    p.add_argument("--claim-id", default="worker-1 / agent-runner", help="Подпись узла для wait-signal --claim")
-    p.add_argument("--claim-as", default="worker-1", help="Идентификатор узла из ростера проекта для замены to:pool")
-    p.add_argument("--to", default="", help="Какие to:* слушать через запятую (по умолчанию <pool_label>,to:<claim-as>)")
-    p.add_argument("--agent", default="", help="Фильтр функции agent:<роль> (например coder, reviewer; пусто = любая)")
-    p.add_argument("--worktree-root", type=Path, default=Path("/tmp/agents-worktrees"), help="Каталог изолированных worktree")
-    p.add_argument("--state-dir", type=Path, default=Path("/tmp/agent-runner-etag"), help="Каталог ETag-кэша")
-    p.add_argument("--interval", type=int, default=90, help="Интервал опроса в секундах (60–120 для роя)")
-    p.add_argument("--once", action="store_true", help="Один проход опроса/захвата вместо бесконечного демона")
-    p.add_argument("--dry-run", action="store_true", help="Только показать найденных кандидатов без claim и без создания worktree")
-    p.add_argument("--cleanup-closed", action="store_true", help="Удалить worktree закрытых issues перед опросом")
+    p.add_argument("--repo", default="", help="Repository owner/repo")
+    p.add_argument("--project-config", type=Path, help="Explicit project.json path")
+    p.add_argument("--claim-id", default="worker-1 / agent-runner", help="Node signature for wait-signal --claim")
+    p.add_argument("--claim-as", default="worker-1", help="Roster node id replacing to:pool on capture")
+    p.add_argument("--to", default="", help="Which to:* labels to listen to, comma-separated (default <pool_label>,to:<claim-as>)")
+    p.add_argument("--agent", default="", help="agent:<role> function filter (e.g. coder, reviewer; empty = any)")
+    p.add_argument("--worktree-root", type=Path, default=Path("/tmp/agents-worktrees"), help="Directory of isolated worktrees")
+    p.add_argument("--state-dir", type=Path, default=Path("/tmp/agent-runner-etag"), help="ETag cache directory")
+    p.add_argument("--interval", type=int, default=90, help="Polling interval in seconds (60-120 for a swarm)")
+    p.add_argument("--once", action="store_true", help="One polling/capture pass instead of an endless daemon")
+    p.add_argument("--dry-run", action="store_true", help="Only show found candidates; no claim, no worktree")
+    p.add_argument("--cleanup-closed", action="store_true", help="Remove worktrees of closed issues before polling")
     p.add_argument("--with-collegium", action="store_true",
-                   help="Для size:M/L собирать первую волну коллегии (AUDIT/SPEC/REVIEWER_KICK пакеты) вместо отказа; executor-фаза — только после GATE OPEN")
-    p.add_argument("--cmd", default="", help="Команда запуска CLI агента внутри worktree (получает SPAWN_BRIEF.md)")
+                   help="For size:M/L assemble the wave-1 collegium packs (AUDIT/SPEC/REVIEWER_KICK) instead of refusing; the executor phase only after GATE OPEN")
+    p.add_argument("--cmd", default="", help="Command launching the CLI agent inside the worktree (receives SPAWN_BRIEF.md)")
     args = p.parse_args(argv)
 
     try:
@@ -310,9 +310,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     pool_label = overlay.get("pool_label", "to:pool")
-    # issue-формы канона нейтральны и предлагают дефолтный `to:pool`; при кастомном
-    # pool_label в project.json задачи из форм оставались невидимыми рою (#83, M-04),
-    # поэтому слушаем и активный pool_label проекта, и дефолт.
+    # The canon issue forms are neutral and offer the default `to:pool`; with a custom
+    # pool_label in project.json, form tasks stayed invisible to the swarm — so listen
+    # to both the active project pool_label and the default.
     allowed_to = (
         {x.strip() for x in args.to.split(",") if x.strip()}
         if args.to.strip()
@@ -324,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.cleanup_closed:
                 removed = cleanup_closed_worktrees(repo, args.worktree_root, args.state_dir)
                 if removed:
-                    print(f"agent-runner: очищены worktree закрытых задач: {removed}", file=sys.stderr)
+                    print(f"agent-runner: cleaned worktrees of closed tasks: {removed}", file=sys.stderr)
 
             candidates = find_eligible_issues(
                 repo, allowed_to, args.agent.strip() or None, args.state_dir, with_collegium=args.with_collegium,
@@ -372,14 +372,14 @@ def main(argv: list[str] | None = None) -> int:
                     dispatched = True
                     break
                 if cres.returncode == 3:
-                    print(f"agent-runner: #{num} уже перехвачена другим узлом, смотрю следующую", file=sys.stderr)
+                    print(f"agent-runner: #{num} already captured by another node; looking at the next one", file=sys.stderr)
                     continue
-                print(f"agent-runner ERROR при claim #{num}: {cres.stderr.strip() or cres.stdout.strip()}", file=sys.stderr)
+                print(f"agent-runner ERROR on claim #{num}: {cres.stderr.strip() or cres.stdout.strip()}", file=sys.stderr)
                 return 2
 
             if args.once:
                 if not dispatched:
-                    print("IDLE: подходящих задач status:ready нет")
+                    print("IDLE: no suitable status:ready tasks")
                 return 0
         except RuntimeError as exc:
             print(f"agent-runner WARN: {exc}", file=sys.stderr)
