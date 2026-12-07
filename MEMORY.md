@@ -1,37 +1,37 @@
-# MEMORY — память проекта
+# MEMORY — project memory
 
-**Кто читает:** агент при сохранении или поиске знания; координатор при гигиене.
-**Доставка:** упомянут в `AGENTS.md` (три направления); проверяется машиной
-(`scripts/memory-lint` при переносе канона в agents/).
+**Who reads this:** an agent saving or searching knowledge; the coordinator during hygiene.
+**Delivery:** referenced from `AGENTS.md` (three directions); checked by the machine
+(`scripts/memory-lint` once the canon is transplanted into agents/).
 
-## Три слоя
+## Three layers
 
-| Слой | Что лежит | Правило |
+| Layer | What lives there | Rule |
 |---|---|---|
-| `canon/` | вечные предписания: как работать с владельцем, поставка, доменные модели | править только при касании темы |
-| `active/` | живые контуры: 1 файл = 1 контур («финконтур», «радиусы курьера») | состояние сменилось → файл переписан |
-| `archive/` | журнал и устаревшее, по датам | не открывать, только grep по нужде |
+| `canon/` | standing precepts: how to work with the owner, delivery, domain models | edit only when touching the topic |
+| `active/` | live contours: 1 file = 1 contour ("fin contour", "courier radii") | state changed → file rewritten |
+| `archive/` | journal and retired material, dated | do not open; grep only when needed |
 
-## Индекс (`MEMORY.md`)
+## The index (`MEMORY.md`)
 
-- Одна строка на память: `- [Заголовок](файл.md) — крючок ≤200 симв`, newest-first.
-- Бюджет: ≤40 строк / ≤8 000 символов (системный предел: 200 строк / 25 000 —
-  дальше срезается с WARNING при инжекции).
-- Перенос файла = обновить строку тем же действием (реестра слагов нет:
-  не обновил — файл молча потерян).
-- События и статусы («сдано», «вердикт», «деплой») в индекс не пишутся:
-  событие → `archive/`, в индекс — только действующее предписание.
+- One line per memory: `- [Title](file.md) — hook ≤200 chars`, newest-first.
+- Budget: ≤40 lines / ≤8 000 characters (system cap: 200 lines / 25 000 —
+  trimmed with a WARNING at injection).
+- Moving a file = update its line in the same action (no slug registry:
+  fail to update — the file is silently lost).
+- Events and statuses ("delivered", "verdict", "deploy") do not go into the index:
+  an event → `archive/`; only a standing precept enters the index.
 
-## Как записать
+## How to write
 
-1. grep по теме/файлу: уже есть строка → обнови её и файл, не создавай дубль.
-2. Новый файл: frontmatter `name` / `description` / `metadata.type`
-   (user, feedback, project, reference); для feedback — обязательно
-   **Why:** и **How to apply:**.
-3. Положи в слой по сроку жизни; строку — prepend в индекс; линтер:
+1. grep the topic/file: a line already exists → update it and the file, do not create a duplicate.
+2. New file: frontmatter `name` / `description` / `metadata.type`
+   (user, feedback, project, reference); for feedback — mandatory
+   **Why:** and **How to apply:**.
+3. Put the file in the layer matching its lifetime; prepend its line to the index; linter:
    `python3 scripts/memory-lint`.
 
-## Куда что класть
+## What goes where
 
-Смотри [ARCHIVE-MAP.md](./ARCHIVE-MAP.md): архив канона, архив памяти,
-issue-журнал, supersede решений.
+See [ARCHIVE-MAP.md](./ARCHIVE-MAP.md): canon archive, memory archive,
+issue journal, superseded decisions.

@@ -1,57 +1,56 @@
-# WORKFLOW — регламент работы
+# WORKFLOW — working rules
 
-## Жизненный цикл задачи
+## Task lifecycle
 
 ```
 inbox → ready → in-progress → review → done
 ```
 
-- `inbox` — карточка создана, бриф не полон. Пишет тот, кто заметил работу.
-- `ready` — бриф полон: цель, критерии приёмки, границы, база. Брать можно.
-- `in-progress` — исполнитель работает в своей ветке.
-- `review` — поставка сдана письмом; ревью не-автором и приёмка.
-- `done` — принято (координатором по делегированию 0001 или владельцем).
+- `inbox` — card created, brief incomplete. Whoever spots the work writes it.
+- `ready` — brief complete: goal, acceptance criteria, boundaries, base. Takeable.
+- `in-progress` — the executor works in their own branch.
+- `review` — delivery submitted with a letter; non-author review and acceptance.
+- `done` — accepted (by the coordinator under delegation 0001, or by the owner).
 
-**Нет карточки со `status:ready` и твоим `to:*` — работы нет.** Спроси
-координатора, не выдумывай.
+**No card with `status:ready` and your `to:*` — no work exists.** Ask the
+coordinator, do not invent.
 
-## Поставка
+## Delivery
 
-- Ветка от свежего `origin/main`; имя по шаблону карточки
-  (`work/NN-*`, `agent/*`, `ext/*` — внешняя сессия закреплена за своей веткой).
-- Сдача = ветка + письмо: первая строка `📬 DELIVERED #NN — суть`, полный
-  SHA-диапазон, HEAD SHA, строка «Ветка:», квитанция PREFLIGHT.
-- **Без письма поставки нет** — `status:review` не ставится
-  (проверка: `scripts/board_link.py --audit-delivered`).
+- Branch from a fresh `origin/main`; name follows the card template
+  (`work/NN-*`, `agent/*`, `ext/*` — an external session is pinned to its own branch).
+- Submission = branch + letter: first line `📬 DELIVERED #NN — <gist>`, full
+  SHA range, HEAD SHA, a "Branch:" line, the PREFLIGHT receipt.
+- **No letter, no delivery** — `status:review` is not set
+  (checked by: `scripts/board_link.py --audit-delivered`).
 
-## Ревью не-автором
+## Non-author review
 
-- Никто не аппрувит свой коммит. Ревьювер проверяет дифф по файлам и гейты,
-  а не отчёт исполнителя.
-- size:M/L — коллегия: до кода пинок ревьюера (3–5 ловушек отказа), две волны
-  со сменой ролей. Fast-Track (одна волна) — size:S.
-- Замечания закрывает исполнитель, ревьювер перепроверяет. Спор — координатору.
+- Nobody approves their own commit. The reviewer checks the diff file by file
+  and the gates, not the executor's report.
+- size:M/L — collegium: a pre-code reviewer kick (3–5 failure traps), two waves
+  with a role swap. Fast-Track (one wave) — size:S.
+- The executor fixes findings, the reviewer re-checks. Disputes go to the coordinator.
 
-## Слияние
+## Merge
 
-- В `main` — только через ревью не-автором и приёмку (запись 0001).
-- Длинную ветку переноси одним сжатым коммитом; файловые операции после
-  слияния — только через git.
+- Into `main` — only through non-author review and acceptance (record 0001).
+- Carry a long branch as one squash merge; file operations after the merge — git only.
 
-## Борд и issue
+## Board and issues
 
-- Каждая ветка ↔ issue (проверяет предполётник, `--strict-board` — ошибкой).
-- Не «Closes #», только «Relates #»: закрытие задачи — решение приёмки,
-  не поставки.
+- Every branch ↔ issue (the preflight checks it; `--strict-board` makes it an error).
+- Not "Closes #", only "Relates #": closing a task is an acceptance decision,
+  not a delivery one.
 
-## Роли
+## Roles
 
-- Протокол коллегии и Fast-Track: agents/collegium.md §3 — единый источник;
-  карточки ролей: agents/README.md. Сабов спавнит координатор (`scripts/spawn-pack`).
+- Collegium protocol and Fast-Track: agents/collegium.md §3 — single source;
+  role cards: agents/README.md. The coordinator spawns subagents (`scripts/spawn-pack`).
 
-## Если забыл
+## If you forgot
 
-- Состояния, письмо, ревью — эта страница.
-- Метки и маркеры — schema/bus.json; права и границы — PROTOCOL.md.
-- Машина напомнит: предполётник не пропустит пуш без письма, чужой identity
-  и нарушенной чистоты.
+- States, the letter, review — this page.
+- Labels and markers — schema/bus.json; rights and boundaries — PROTOCOL.md.
+- The machine will remind you: preflight will not let a push through without
+  a letter, with a foreign identity, or dirty.

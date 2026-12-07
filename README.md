@@ -1,29 +1,29 @@
-# agents/ — канон для команд ИИ-агентов
+# agents/ — canon for teams of AI agents
 
-Ядро рабочего протокола: как владельцу, координатору и агентам работать вместе.
-Стерильно: без имён, брендов и машин конкретного проекта — специфику задаёт
-проектный оверлей (`project.json`) при внедрении.
+The core working protocol: how the owner, the coordinator, and agents work
+together. Sterile: no names, brands, or machines of a specific project —
+the project overlay (`project.json`) defines them at adoption time.
 
-## Вход
+## Entry
 
-Начни с [AGENTS.md](./AGENTS.md) — он проведёт по всему канону и по трём
-направлениям: регламенты, упряжь, память.
+Start with [AGENTS.md](./AGENTS.md) — it walks you through the whole canon
+and its three directions: rules, harness, memory.
 
-## Карта канона
+## Canon map
 
-| Направление | Файл | Лимит |
+| Direction | File | Limit |
 |---|---|---|
-| Вход | `AGENTS.md` · `MEMORY.md` (память — рядом с входом) | ≤60 / ≤120 |
-| Регламенты | `WORKFLOW.md` · `PROTOCOL.md` · `docs/AGENT-RULES.md` · `docs/COORDINATOR-RULES.md` | ≤150 / ≤120 / ≤120 / ≤120 |
-| Упряжь | [HARNESS.md](./HARNESS.md) (v4.2) · `skills/README.md` · `agents/` (роли) | 378 / ≤80 / ≤30 |
-| Память | [MEMORY.md](./MEMORY.md) · [docs/ARCHIVE-MAP.md](./docs/ARCHIVE-MAP.md) · [docs/templates/HANDOFF.template.md](./docs/templates/HANDOFF.template.md) | ≤120 / ≤40 / ≤30 |
-| Решения | `docs/decisions/` (ADR, ≤20 строк карточка; заводить только для размера L) | ≤20 |
-| Статус | `STATUS.md` (дата ≥ последней правки канона) | ≤15 |
+| Entry | `AGENTS.md` · `MEMORY.md` (memory sits next to the entry) | ≤60 / ≤120 |
+| Rules | `WORKFLOW.md` · `PROTOCOL.md` · `docs/AGENT-RULES.md` · `docs/COORDINATOR-RULES.md` | ≤150 / ≤120 / ≤120 / ≤120 |
+| Harness | [HARNESS.md](./HARNESS.md) (v4.2) · `skills/README.md` · `agents/` (roles) | 378 / ≤80 / ≤30 |
+| Memory | [MEMORY.md](./MEMORY.md) · [docs/ARCHIVE-MAP.md](./docs/ARCHIVE-MAP.md) · [docs/templates/HANDOFF.template.md](./docs/templates/HANDOFF.template.md) | ≤120 / ≤40 / ≤30 |
+| Decisions | `docs/decisions/` (ADR, ≤20-line card; create only for size L) | ≤20 |
+| Status | `STATUS.md` (date ≥ last canon edit) | ≤15 |
 
-Машина (`scripts/` · `tests/` · `schema/` · `skills/` · `project.json`)
-на этой ветке не живёт — вернётся при переносе готового канона в `agents/`.
+The machine (`scripts/` · `tests/` · `schema/` · `skills/` · `project.json`)
+does not live on this branch — it returns when the finished canon is transplanted into `agents/`.
 
-## Записи
+## Records
 
-- 0001 — приёмку ведёт координатор · 0002 — коллегия: 2 волны, ревью не-автором ·
-  0003 — стерильное ядро + оверлей
+- 0001 — the coordinator runs acceptance · 0002 — collegium: 2 waves, non-author review ·
+  0003 — sterile core + overlay

@@ -1,48 +1,49 @@
-# AGENTS — вход в канон
+# AGENTS — entry point to the canon
 
-Это **ядро рабочего протокола для команд ИИ-агентов**: правила совместной работы
-владельца, координатора и роя сессий над любым проектом. Имён и платформ здесь
-нет — их задаёт проектный оверлей (`project.json`) при внедрении.
+This is the **core working protocol for teams of AI agents**: rules for how the
+owner, the coordinator, and a swarm of sessions collaborate on any project.
+No names or platforms live here — the project overlay (`project.json`)
+defines them at adoption time.
 
-## Кто здесь живёт
+## Who lives here
 
-| Кто | Что делает |
+| Who | What they do |
 |---|---|
-| **Владелец** | Решает продукт, принимает канон; только он снимает замок |
-| **Координатор** | Брифы, гейты, слияния, спавн сабов; твоя первая инстанция для вопросов |
-| **Саб-агенты** | `auditor` `researcher` `executor` `reviewer` — карточки в agents/; коллегия (agents/collegium.md) §3 — единый источник определения Fast-Track |
-| **Внешние агенты** | Работают в своей ветке поставки, сессия закреплена за веткой |
+| **Owner** | Decides the product, canonizes the canon; only they release the lock |
+| **Coordinator** | Briefs, gates, merges, spawns subagents; your first stop for questions |
+| **Subagents** | `auditor` `researcher` `executor` `reviewer` — role cards in agents/; the collegium (agents/collegium.md) §3 is the single source of the Fast-Track definition |
+| **External agents** | Work in their own delivery branch; a session is pinned to its branch |
 
-## Куда идти (три направления)
+## Where to go (three directions)
 
-1. **РЕГЛАМЕНТЫ** — цикл задачи: [WORKFLOW.md](./WORKFLOW.md); права и границы: PROTOCOL.md;
-   правила ролей: docs/AGENT-RULES.md, docs/COORDINATOR-RULES.md;
-   словарь меток: docs/KNOWLEDGE-BASE.md + schema/bus.json
-2. **УПРЯЖЬ** — контур harness v4.2: [HARNESS.md](./HARNESS.md);
-   навыки: skills/README.md (правки только в skills/, зеркала генерируются)
-3. **ПАМЯТЬ** — слои canon/active/archive: [MEMORY.md](./MEMORY.md);
-   куда класть неживое: docs/ARCHIVE-MAP.md
+1. **RULES** — task lifecycle: [WORKFLOW.md](./WORKFLOW.md); rights and boundaries: PROTOCOL.md;
+   role rules: docs/AGENT-RULES.md, docs/COORDINATOR-RULES.md;
+   label dictionary: docs/KNOWLEDGE-BASE.md + schema/bus.json
+2. **HARNESS** — the harness contour v4.2: [HARNESS.md](./HARNESS.md);
+   skills: skills/README.md (edit only in skills/, mirrors are generated)
+3. **MEMORY** — canon/active/archive layers: [MEMORY.md](./MEMORY.md);
+   where retired material goes: docs/ARCHIVE-MAP.md
 
-## Первые пять минут
+## First five minutes
 
-1. Прочитай этот файл и [WORKFLOW.md](./WORKFLOW.md) — как жить и работать.
-2. Возьми карточку своей роли в agents/.
-3. Найди задачу: issue со `status:ready` и твоим `to:*`. Нет — спроси координатора.
-4. Работай в ветке поставки, сдай с письмом DELIVERED (формат — docs/MAIL.md).
-5. Не уверен — спроси координатора, не выдумывай.
+1. Read this file and [WORKFLOW.md](./WORKFLOW.md) — how to live and work here.
+2. Take your role card from agents/.
+3. Find a task: an issue with `status:ready` and your `to:*`. None — ask the coordinator.
+4. Work in a delivery branch, submit with a DELIVERED letter (format — docs/MAIL.md).
+5. Not sure — ask the coordinator, do not invent.
 
-## Железные правила
+## Iron rules
 
-- Не входи ни в чьи учётные записи. Аккаунты владельца — святыня.
-- Замок (`scripts/guard`): запись — только после `--unlock` словом владельца.
-- В `main` — только через ревью не-автором и приёмку.
-- Секреты — никогда: ни в код, ни в документы, ни в память.
-- Стерильность: никаких реальных имён, брендов, цен (гейт tests/regression.py).
+- Never sign into anyone's accounts. The owner's accounts are sacrosanct.
+- Lock (`scripts/guard`): writing — only after an `--unlock` spoken by the owner.
+- Into `main` — only through non-author review and acceptance.
+- Secrets — never: not in code, not in documents, not in memory.
+- Sterility: no real names, brands, or prices (the tests/regression.py gate).
 
-## Гигиена сессии
+## Session hygiene
 
-- `git fetch origin --prune && git status -sb` — работа от свежего `origin/main`.
-- Identity: `git config user.name agent-<роль>` — коммиты от владельческой
-  identity = ошибка.
-- Перед пушем: `python3 scripts/preflight` (хуки: `--install-hooks`).
-- Тишина >30 минут — сначала сожми контекст и сверься с бордом.
+- `git fetch origin --prune && git status -sb` — work from a fresh `origin/main`.
+- Identity: `git config user.name agent-<role>` — commits under the owner's
+  identity are an error.
+- Before a push: `python3 scripts/preflight` (hooks: `--install-hooks`).
+- Silence >30 minutes — compress your context and re-check the board first.
