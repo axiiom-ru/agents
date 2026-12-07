@@ -2,7 +2,7 @@
 
 **Who reads this:** an agent saving or searching knowledge; the coordinator during hygiene.
 **Delivery:** referenced from `AGENTS.md` (three directions); checked by the machine
-(`scripts/memory-lint` once the canon is transplanted into agents/).
+(`scripts/memory-lint`).
 
 ## Three layers
 
