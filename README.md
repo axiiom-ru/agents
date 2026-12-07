@@ -31,11 +31,9 @@ Support: [docs/ARCHIVE-MAP.md](./docs/ARCHIVE-MAP.md) (where dead things go) ·
 ## Records
 
 Decisions 0001 (coordinator accepts deliveries) · 0002 (collegium: two waves,
-non-author review) · 0003 (sterile core + project overlay). Cards ≤20 lines each;
-to be restored on stage 4 — see git history of `main`.
+non-author review) · 0003 (sterile core + project overlay). Cards ≤20 lines each. Restored on stage 4.
 
 ## Machine
 
 Not documentation: `scripts/` · `tests/` · `schema/bus.json` · `skills/` ·
-`project.json` (overlay: roster, memory, custodians, regress). Returns to this
-branch at port time from `agent/memory-layer`.
+`project.json` (overlay: roster, memory, custodians, regress). Attached at port time.
