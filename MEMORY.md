@@ -33,7 +33,7 @@
 
 ## What goes where
 
-See [ARCHIVE-MAP.md](./ARCHIVE-MAP.md): canon archive, memory archive,
+See [ARCHIVE-MAP.md](docs/ARCHIVE-MAP.md): canon archive, memory archive,
 issue journal, superseded decisions.
 
 ---
