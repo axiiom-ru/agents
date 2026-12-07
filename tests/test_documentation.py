@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 COLOPHON_RE = re.compile(r"Version \d+\.\d+\.\d+ · \d{4}-\d{2}-\d{2}")
 GREYLIST = (
-    "bestdeejay", "lo" + "vii", "ku" + "zyukov", "fono" + "text", "chuwi", "tbank",
+    "best" + "deejay", "lo" + "vii", "ku" + "zyukov", "fono" + "text", "chuwi", "tbank",
     "ax" + "iiom", "192.168", "89.19",
 )
 CYRILLIC = re.compile("[\u0410-\u044f\u0401\u0451]")
