@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""memory-lint — гигиена слоя памяти агентов (канон: docs/MEMORY.md).
+
+Проверяет корень памяти проекта (MEMORY_ROOT — каталог, содержащий MEMORY.md).
+Корень не зашит в канон (стерильность, ADR-0003) и передаётся явно; порядок
+резолва един (scripts/preflight делегирует его сюда целиком):
+
+  1) аргумент --root <dir>;
+  2) переменная окружения ZCODE_MEMORY_ROOT;
+  3) поле memory_root проектного оверлея project.json (--project-config или
+     канонный project.json; единственное санкционированное место машинных путей);
+  4) автопоиск по каталогу данных CLI памяти: аргумент --base <dir> или поле
+     memory_base оверлея + слаг проекта (--slug или project.slug оверлея):
+     ищется <base>/projects/<slug>-*/memory с MEMORY.md. Ровно один — корень;
+     ни одного — память не настроена (код 3); несколько — неоднозначно (код 2).
+
+Проверки:
+1) индекс MEMORY.md существует и укладывается в бюджет канона:
+   <= 40 непустых строк и <= 8000 символов (в system prompt попадает только
+   индекс — бюджет индекса это бюджет внимания сессии);
+2) двусторонняя связь индекс <-> файлы заметок:
+   - каждый файл в canon/ и active/ имеет ровно одну строку индекса;
+   - каждая строка индекса указывает на существующий файл ВНУТРИ слоёв
+     canon/|active/|archive/ (относительный путь, без ".." и без выхода
+     за MEMORY_ROOT) — пути вне слоёв и выход за корень = error;
+   - archive/ не индексируется (экономия бюджета): строка индекса на файл
+     архива — warning;
+3) формат строки индекса: «- <путь от корня памяти> — <описание одной фразой>»;
+4) посторонние каталоги в корне (вне canon/active/archive) = error,
+   посторонние файлы (кроме MEMORY.md) = warning.
+
+Коды выхода: 0 — ok; 1 — нарушения гигиены; 2 — ошибка аргументов/неоднозначный
+автопоиск; 3 — корень памяти не задан/не найден (память не настроена; для
+preflight это честное «off», для custodian watcher-memory — сигнал, что роль
+не работает, пока корень не задан: см. docs/MEMORY.md §5).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+MAX_INDEX_LINES = 40
+MAX_INDEX_CHARS = 8000
+INDEX_LINE_RE = re.compile(r"^- (\S+) — (\S.*)$")
+NOTE_DIRS = ("canon", "active")
+ARCHIVE_DIR = "archive"
+LAYER_DIRS = NOTE_DIRS + (ARCHIVE_DIR,)
+INDEXED_PATH_RE = re.compile(r"^(?:canon|active|archive)/[^\s]+$")
+
+
+class AmbiguousMemoryRoot(Exception):
+    """Автопоиск нашёл несколько корней памяти одного слага (код выхода 2)."""
+
+
+def load_memory_overlay(cfg_path: Path | None) -> dict:
+    """Оверлей проекта для резолва корня; ошибки валидации — код 2, не молчание."""
+    try:
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        from project_overlay import load_overlay  # type: ignore
+
+        return load_overlay(ROOT, cfg_path)
+    except ValueError as exc:
+        print(f"memory-lint: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+    except Exception:
+        return {}
+
+
+def discover_memory_root(base: Path, slug: str) -> Path | None:
+    """Автопоиск корня: <base>/projects/<slug>-*/memory с MEMORY.md (ровно один)."""
+    candidates = sorted(
+        p for p in (base / "projects").glob(f"{slug}-*/memory") if (p / "MEMORY.md").is_file()
+    )
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
+        return None
+    raise AmbiguousMemoryRoot(candidates)
+
+
+def resolve_memory_root(explicit: str, base_arg: str, slug_arg: str, cfg_path: Path | None) -> tuple[Path | None, str]:
+    """Единый порядок (preflight делегирует сюда): --root > env > memory_root > автопоиск."""
+    raw = (explicit or "").strip() or os.environ.get("ZCODE_MEMORY_ROOT", "").strip()
+    if raw:
+        return Path(raw).expanduser(), "--root/ZCODE_MEMORY_ROOT"
+    overlay = load_memory_overlay(cfg_path)
+    memory_root = str(overlay.get("memory_root", "")).strip()
+    if memory_root:
+        return Path(memory_root).expanduser(), "memory_root (project.json)"
+    base = (base_arg or "").strip() or str(overlay.get("memory_base", "")).strip()
+    slug = (slug_arg or "").strip() or str((overlay.get("project") or {}).get("slug", "")).strip()
+    if base and slug:
+        return discover_memory_root(Path(base).expanduser(), slug), f"автопоиск {base}/projects/{slug}-*/memory"
+    return None, ""
+
+
+def parse_index(text: str) -> tuple[list[str], list[tuple[int, str]], list[tuple[int, str]]]:
+    """Возвращает (непустые строки, записи (lineno, path), строки не по формату)."""
+    entries: list[tuple[int, str]] = []
+    malformed: list[tuple[int, str]] = []
+    lines: list[str] = []
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line:
+            continue
+        lines.append(raw)
+        m = INDEX_LINE_RE.match(line)
+        if m:
+            entries.append((lineno, m.group(1)))
+        else:
+            malformed.append((lineno, line))
+    return lines, entries, malformed
+
+
+def index_path_errors(rel: str, root: Path | None = None) -> str | None:
+    """Путь из индекса — относительный, внутри слоёв и с target внутри MEMORY_ROOT."""
+    if rel.startswith(("/", "~")):
+        return f"путь должен быть относительным от MEMORY_ROOT: {rel}"
+    parts = rel.split("/")
+    if ".." in parts or "." in parts:
+        return f"выход за MEMORY_ROOT запрещён: {rel}"
+    if not INDEXED_PATH_RE.match(rel):
+        return f"путь вне слоёв canon/active/archive: {rel}"
+    if root is not None:
+        try:
+            resolved_root = root.resolve()
+            resolved_path = (root / rel).resolve()
+            if not resolved_path.is_relative_to(resolved_root):
+                return f"symlink выходит за MEMORY_ROOT: {rel} -> {resolved_path}"
+        except (OSError, RuntimeError) as exc:
+            return f"путь не удаётся безопасно разрешить: {rel}: {exc}"
+    return None
+
+
+def lint_memory_root(root: Path) -> tuple[list[str], list[str], dict]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    index_path = root / "MEMORY.md"
+    stats = {"index_lines": 0, "index_chars": 0, "notes": 0}
+
+    if not root.is_dir():
+        return [f"корень памяти не найден: {root}"], [], stats
+    if not index_path.is_file():
+        return [f"нет индекса памяти: {index_path} (создай MEMORY.md по docs/MEMORY.md §2)"], [], stats
+
+    text = index_path.read_text(encoding="utf-8")
+    lines, entries, malformed = parse_index(text)
+    stats["index_lines"] = len(lines)
+    stats["index_chars"] = len(text)
+
+    if len(lines) > MAX_INDEX_LINES:
+        errors.append(
+            f"индекс превышает бюджет строк: {len(lines)} > {MAX_INDEX_LINES} "
+            "(вынеси редко нужное в archive/ и убери строки индекса)"
+        )
+    if len(text) > MAX_INDEX_CHARS:
+        errors.append(
+            f"индекс превышает бюджет символов: {len(text)} > {MAX_INDEX_CHARS} "
+            "(сокращай описания, детали — в сами заметки)"
+        )
+    for lineno, line in malformed:
+        errors.append(
+            f"MEMORY.md:{lineno}: строка не формата «- <путь> — <описание>»: {line[:80]}"
+        )
+
+    indexed: dict[str, int] = {}
+    for lineno, rel in entries:
+        path_err = index_path_errors(rel, root)
+        if path_err:
+            errors.append(f"MEMORY.md:{lineno}: {path_err}")
+            continue
+        if rel in indexed:
+            errors.append(f"дублирующаяся строка индекса на {rel}: MEMORY.md:{indexed[rel]} и :{lineno}")
+        else:
+            indexed[rel] = lineno
+
+    note_files: list[str] = []
+    for sub in NOTE_DIRS:
+        d = root / sub
+        if d.is_dir():
+            note_files.extend(
+                p.relative_to(root).as_posix() for p in sorted(d.rglob("*")) if p.is_file()
+            )
+    archive_files: list[str] = []
+    archive_dir = root / ARCHIVE_DIR
+    if archive_dir.is_dir():
+        archive_files.extend(
+            p.relative_to(root).as_posix() for p in sorted(archive_dir.rglob("*")) if p.is_file()
+        )
+    stats["notes"] = len(note_files) + len(archive_files)
+
+    for rel in note_files:
+        if rel not in indexed:
+            errors.append(f"файл заметки без строки индекса: {rel}")
+    for rel in archive_files:
+        if rel in indexed:
+            warnings.append(
+                f"файл архива не индексируется (бюджет индекса): убери строку MEMORY.md:{indexed[rel]} -> {rel}"
+            )
+    for rel, lineno in indexed.items():
+        if not (root / rel).is_file():
+            errors.append(f"строка индекса без файла: MEMORY.md:{lineno} -> {rel}")
+
+    # Постороннее в корне памяти: каталоги вне слоёв — error, файлы кроме индекса — warning.
+    for p in sorted(root.iterdir()):
+        if p.is_dir() and p.name not in LAYER_DIRS:
+            errors.append(f"каталог вне слоёв canon/active/archive в корне памяти: {p.name}/")
+        if p.is_file() and p.name != "MEMORY.md":
+            warnings.append(f"посторонний файл в корне памяти (не индексируется): {p.name}")
+
+    return errors, warnings, stats
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", default="", help="Корень памяти (каталог с MEMORY.md; высший приоритет)")
+    parser.add_argument("--base", default="", help="Каталог данных CLI памяти для автопоиска: <base>/projects/<slug>-*/memory")
+    parser.add_argument("--slug", default="", help="Слаг проекта для автопоиска (по умолчанию — project.slug оверлея)")
+    parser.add_argument("--project-config", type=Path, default=None,
+                        help="Явный путь к project.json (по умолчанию — канонный project.json)")
+    args = parser.parse_args(argv)
+
+    try:
+        root, source = resolve_memory_root(args.root, args.base, args.slug, args.project_config)
+    except AmbiguousMemoryRoot as exc:
+        found = ", ".join(str(p) for p in exc.args[0])
+        print(
+            f"memory-lint: автопоиск нашёл несколько корней памяти слага: {found} — "
+            "укажи точный корень через --root/ZCODE_MEMORY_ROOT/memory_root (docs/MEMORY.md §1)",
+            file=sys.stderr,
+        )
+        return 2
+    if root is None:
+        print(
+            "memory-lint: корень памяти не задан — передай --root <dir>, экспортируй "
+            "ZCODE_MEMORY_ROOT, задай memory_root (точный путь) или memory_base+project.slug "
+            "(автопоиск) в project.json (см. docs/MEMORY.md §1)",
+            file=sys.stderr,
+        )
+        return 3
+    if not root.is_dir():
+        print(f"memory-lint: корень памяти не найден: {root}", file=sys.stderr)
+        return 3
+
+    errors, warnings, stats = lint_memory_root(root)
+    for warning in warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
+    if errors:
+        print("MEMORY LINT FAILED:", file=sys.stderr)
+        for item in errors:
+            print(f"  - {item}", file=sys.stderr)
+        return 1
+    print(
+        f"MEMORY OK | root={root} | source={source} | index={stats['index_lines']} строк/{stats['index_chars']} симв. "
+        f"(лимит {MAX_INDEX_LINES}/{MAX_INDEX_CHARS}) | notes={stats['notes']}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

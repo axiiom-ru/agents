@@ -9,3 +9,6 @@
 **Boundary.** What this decision does not cover.
 
 Rule: an accepted card is never edited — a new card marks this one superseded.
+
+---
+Version 0.1.0 · 2026-12-07

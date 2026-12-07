@@ -55,5 +55,9 @@ coordinator, do not invent.
 - The machine will remind you: preflight will not let a push through without
   a letter, with a foreign identity, or dirty.
 
+
+## Identity gate
+
+Commits: `agent-<role>` identity. Changes to agents/ pass only under `agent-coordinator` or the owner; anyone else — the gate fails: file proposals (issues). Owner identity on non-agents changes — gate failure too.
 ---
 Version 0.1.0 · 2026-12-07

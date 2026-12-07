@@ -28,5 +28,9 @@
 - Bypassing a rule happens only in writing, from the owner, recorded in the issue: what is bypassed, why, what compensates the risk.
 - No written record — the bypass is a violation, not flexibility.
 
+
+## Access
+
+Changes to agents/ are made by the coordinator and the owner. Everyone else files proposals (issues) — for our review, never direct pushes. The gate enforces it by commit identity.
 ---
 Version 0.1.0 · 2026-12-07

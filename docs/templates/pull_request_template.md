@@ -1,30 +1,32 @@
-# PR: <что сделано одним предложением>
+# PR: <what was done, one sentence>
 
-<!-- Установка: проектный слой копирует этот файл в `.github/pull_request_template.md`
-     корня проектного репозитория без правок полей; конкретные команды регресса —
-     в регламенте проекта, не здесь. -->
+<!-- Install: the project layer copies this file to `.github/pull_request_template.md`
+     of the project repo root without editing the fields; concrete regression
+     commands live in the project rules, not here. -->
 
-Единственная строка связи с задачей — каноническая `Issue: #<N>` в разделе «Поставка»
-ниже (BOARD.md §Правила; без автоматического закрытия до приёмки).
+The only issue link is the canonical `Issue: #<N>` in the Delivery section below
+(BOARD rules; no autoclose before acceptance).
 
-## Поставка
+## Delivery
 
-- Issue: #<N> · диапазон коммитов: `<base>..<head>`
-- Head-коммит этого PR: `<полный SHA>` — вердикт ревью действителен только для него;
-  любой новый коммит в ветку обнуляет approve (COORDINATOR_RULES §5).
-- Что сделано и зачем: <по CONCLUSION issue, без пересказа всего диффа>
-- Что сознательно НЕ сделано: <границы поставки>
+- Issue: #<N> · commit range: `<base>..<head>`
+- Head commit of this PR: `<full SHA>` — the review verdict is valid for this commit only;
+  any new commit on the branch voids the approve.
+- What was done and why: <per the card, without retelling the whole diff>
+- What was deliberately NOT done: <delivery boundaries>
 
-## Проверка (доказательства, не обещания)
+## Checks (evidence, not promises)
 
-- [ ] Полный список проверок проекта прогнан; результат: <команды и итог поименно>
-- [ ] Красного нет / красное перечислено в issue с причиной: <…>
-- [ ] Паспорт модуля обновлён и **проверен по коду** (шапка «последняя проверка»)
-- [ ] Реестр долга: добавлена/закрыта запись <№> / новых нет
-- [ ] Файлы только внутри радиуса issue; чужие зоны и замороженные зоны не тронуты
+- [ ] Full project check list ran; result: <commands and per-item outcome>
+- [ ] Nothing red / red listed in the issue with a reason: <...>
+- [ ] Radius only: foreign and frozen zones untouched
+- [ ] Memory updated if the change touched stored knowledge (index line included)
 
-## Для ревьювера (не автор)
+## For the reviewer (non-author)
 
-- [ ] Дифф сверен с CONCLUSION и критериями приёмки поименно (converge-шаг)
-- [ ] Вердикт в issue называет точный head-SHA: `🔎 VERDICT #N — approve <sha7>` или список правок
-- [ ] Мерж выполняет координатор и только этот SHA (`--match-head-commit`)
+- [ ] Diff checked against the card criteria item by item
+- [ ] Verdict in the issue names the exact head SHA: `🔎 VERDICT #N — approve <sha7>` or a rework list
+- [ ] Merge happens on exactly this SHA
+
+---
+Version 0.1.0 · 2026-12-07

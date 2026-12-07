@@ -40,5 +40,12 @@ Full table and contract: BUS.md. Dictionary: `schema/bus.json` (21 markers). Mar
 `scripts/wait-signal --issue N [--match LIST] [--since ISO] [--sha COMMIT] [--claim "id" --claim-as ID]`.
 Exit codes: 0 signal/claim · 1 timeout · 2 args/access · 3 busy. Poll 60–120 s.
 
+
+## Marker dictionary pointer
+
+Full table and first-line templates live in BUS.md; machine source: `schema/bus.json` — 21 markers:
+🚀 LAUNCH · 🔄 CONTINUE · 🔥 HOTFIX · 👀 READ · 🎯 CONCLUSION · ✅ GATE OPEN · ❌ GATE CLOSED ·
+🔁 REJECTED · 🏁 DONE · 📬 DELIVERED · 👤 NEEDS-HUMAN · 🔍 QA · 🔎 VERDICT · 💓 HEARTBEAT ·
+📣 PING · ✅ CI · ✋ CLAIM · ⛔ BLOCKED · ❓ QUESTION · ♻️ RECLAIMED · 📌 DECISION.
 ---
 Version 0.1.0 · 2026-12-07
