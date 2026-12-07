@@ -22,3 +22,6 @@ One wave. No pre-code gate. Fresh executor: mini-audit + fix + `scripts/prefligh
 ## Iron rule
 
 Nobody approves their own commit. Ever.
+
+---
+Version 1.0 · 2026-12-07

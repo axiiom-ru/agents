@@ -10,3 +10,6 @@
 - Collegium protocol and Fast-Track: agents/collegium.md §3 — single source. Do not redefine elsewhere.
 - The coordinator spawns subagents: `scripts/spawn-pack`. Role card + skills + CONTEXT_PACK. No pack — no start.
 - size:S — Fast-Track, one wave, no pre-code gate. size:M/L — full collegium, two waves.
+
+---
+Version 1.0 · 2026-12-07

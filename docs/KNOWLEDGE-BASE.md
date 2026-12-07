@@ -39,3 +39,6 @@ Full table and contract: BUS.md. Dictionary: `schema/bus.json` (21 markers). Mar
 
 `scripts/wait-signal --issue N [--match LIST] [--since ISO] [--sha COMMIT] [--claim "id" --claim-as ID]`.
 Exit codes: 0 signal/claim · 1 timeout · 2 args/access · 3 busy. Poll 60–120 s.
+
+---
+Version 1.0 · 2026-12-07

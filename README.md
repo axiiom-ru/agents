@@ -37,3 +37,6 @@ non-author review) · 0003 (sterile core + project overlay). Cards ≤20 lines e
 
 Not documentation: `scripts/` · `tests/` · `schema/bus.json` · `skills/` ·
 `project.json` (overlay: roster, memory, custodians, regress).
+
+---
+Version 1.0 · 2026-12-07

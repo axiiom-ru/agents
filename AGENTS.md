@@ -47,3 +47,6 @@ defines them at adoption time.
   identity are an error.
 - Before a push: `python3 scripts/preflight` (hooks: `--install-hooks`).
 - Silence >30 minutes — compress your context and re-check the board first.
+
+---
+Version 1.0 · 2026-12-07

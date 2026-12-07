@@ -30,3 +30,6 @@ Handoff is mandatory at session end and at compression: docs/templates/HANDOFF.t
 - Gate, fix, merge — in the same turn they arrive.
 - Findings and lessons enter the canon in the same session, not later.
 - Report to the owner only when a decision is needed. Otherwise the board speaks.
+
+---
+Version 1.0 · 2026-12-07

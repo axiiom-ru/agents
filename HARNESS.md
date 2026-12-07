@@ -1,5 +1,5 @@
 # HARNESS — project contour (7 phases, gates, Task Card, REGISTRY)
-> The reference contour for a single project: from idea to release. Version: 4.2 (canonized).
+> Reference project contour: idea to release.
 
 
 ## Agent rules
@@ -371,3 +371,6 @@ Harness is a **project overlay** on the canon (ADR-0003), not a replacement for 
    a merge into `main` — only after the owner releases the lock.
 3. **Progressive loading.** An agent reads harness only when it is referenced in its
    Task Card / CONTEXT_PACK (the `Agent rules` field), not in full by default.
+
+---
+Version 4.2 · 2026-12-07

@@ -9,3 +9,6 @@ The board is the only accounting. No card — no work, no review, no deploy.
 - Status truth: labels on the issue. Board views mirror labels. Drift — coordinator fixes the view, never the label.
 - Closing an issue without acceptance — comment with the reason. Mandatory.
 - Closed issue keeps no active status labels, no `to:*`.
+
+---
+Version 1.0 · 2026-12-07

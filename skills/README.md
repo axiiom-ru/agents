@@ -54,3 +54,6 @@ Issued when the task runs on the harness contour (HARNESS.md, stages 0–6).
 - Domain and mode skills never enter default_skills. Auto-selection on explicit task signals only.
 - Spawning: `scripts/spawn-pack --skills` / `--auto` / `--env-skills`. No guessing of tools.
 - Mirrors: generated. Never edit .claude/ or .agents/ by hand.
+
+---
+Version 1.0 · 2026-12-07

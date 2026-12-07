@@ -54,3 +54,6 @@ coordinator, do not invent.
 - Labels and markers — schema/bus.json; rights and boundaries — PROTOCOL.md.
 - The machine will remind you: preflight will not let a push through without
   a letter, with a foreign identity, or dirty.
+
+---
+Version 1.0 · 2026-12-07

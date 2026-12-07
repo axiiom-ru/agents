@@ -48,3 +48,6 @@ First line of a comment, verbatim. Dictionary is single: `schema/bus.json`. Mark
 - Lease: heartbeat S ≤10 min, M ≤30 min, L daily. Lease = 2× stale limit. Expired → `♻️ RECLAIMED`.
 - READ ≠ CLAIM.
 - A comment without a signature line is not a bus message.
+
+---
+Version 1.0 · 2026-12-07
