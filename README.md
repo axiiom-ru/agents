@@ -16,12 +16,12 @@
 | Вход | `AGENTS.md` | ≤60 строк |
 | Регламенты | `WORKFLOW.md` · `PROTOCOL.md` · `docs/AGENT-RULES.md` · `docs/COORDINATOR-RULES.md` | ≤150 / ≤120 / ≤120 / ≤120 |
 | Упряжь | `docs/harness/AGENT-HARNESS.md` (v4.2) · `skills/README.md` · `agents/` (роли) | ≤150 / ≤80 / ≤30 |
-| Память | `docs/MEMORY.md` · `docs/ARCHIVE-MAP.md` · `docs/templates/HANDOFF.template.md` | ≤120 / ≤40 / ≤30 |
+| Память | [docs/MEMORY.md](./docs/MEMORY.md) · [docs/ARCHIVE-MAP.md](./docs/ARCHIVE-MAP.md) · [docs/templates/HANDOFF.template.md](./docs/templates/HANDOFF.template.md) | ≤120 / ≤40 / ≤30 |
 | Решения | `docs/decisions/` (ADR, ≤20 строк карточка; заводить только для размера L) | ≤20 |
 | Статус | `STATUS.md` (дата ≥ последней правки канона) | ≤15 |
 
-Машина (не документация): `scripts/` · `tests/` · `schema/` · `skills/` ·
-`project.json` (оверлей: роли, память, custodians, regress).
+Машина (`scripts/` · `tests/` · `schema/` · `skills/` · `project.json`)
+на этой ветке не живёт — вернётся при переносе готового канона в `agents/`.
 
 ## Записи
 
