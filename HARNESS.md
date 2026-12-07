@@ -35,7 +35,7 @@ Moving to the next phase — only after the coordinator's Sign-off. Without Sign
 | # | Role | Required artifacts |
 |---|------|------------------------|
 | 1 | Product analyst | PRD, User Stories, Acceptance Criteria |
-| 2 | Researcher | Research memo, gap matrix, recommendations |
+| 2 | Researcher | Research memo, gap matrix, decision inputs |
 | 3 | Architect | Tech spec, DB schema, API specification, diagrams |
 | 4 | Backend developer | Code, migrations, unit tests, API documentation |
 | 5 | Frontend developer | Code, components, pages, build artifacts |

@@ -1,15 +1,15 @@
-# ARCHIVE-MAP — куда класть неживое
+# ARCHIVE-MAP — where dead things go
 
-| Зона | Что кладут | Примечание |
+| Zone | What goes there | Note |
 |---|---|---|
-| `docs/history/` | неживой канон: старые версии регламентов, закрытые аудиты | в проектные копии не переносится |
-| `MEMORY_ROOT/archive/YYYY-MM/` | журнал памяти: события, статусы, устаревшие файлы | в индекс не возвращается |
-| issue на борде | журналы инфраструктуры (деплой, волны, инциденты) | один контур — один issue |
-| `docs/decisions/` supersede | отменённые решения | старую карточку не правят — новую помечают |
+| `docs/history/` | dead canon: old rule versions, closed audits | never carried into project copies |
+| `MEMORY_ROOT/archive/YYYY-MM/` | memory journal: events, statuses, outdated files | never returns to the index |
+| Board issue | infrastructure journals (deploys, waves, incidents) | one contour — one issue |
+| `docs/decisions/` supersede | revoked decisions | never edit an old card — mark a new one |
 
-Правило: устарел файл канона → в `docs/history/`; устарела строка памяти →
-в `archive/`; событие → `archive/` или issue. Живой канон держит только
-действующее.
+Rule: canon file went stale → `docs/history/`. Memory line went stale →
+`archive/`. Event → `archive/` or an issue. Live canon holds only what is
+in force.
 
 ---
 Version 0.1.0 · 2026-12-07

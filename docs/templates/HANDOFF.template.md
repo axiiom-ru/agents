@@ -1,19 +1,22 @@
-# HANDOFF — передача контекста между сессиями
+# HANDOFF — context handoff between sessions
 
-> Заполняет координатор в конце сессии; читает следующая сессия до старта.
+> Filled by the coordinator at session end. Read by the next session before start.
 
-## Состояние
+## State
 
-- Ветка: `…` (кончик: `<sha7>`)
-- Что сделано: …
-- Что открыто: …
+- Branch: `…` (tip: `<sha7>`)
+- Done: …
+- Open: …
 
-## Память
+## Memory
 
-- Строки индекса добавлены: …
-- DONE-резюме: что принято/закрыто с прошлого раза (1 строка на пункт)
+- Index lines added: …
+- DONE summaries: what was accepted/closed since last handoff (one line each)
 
-## Дальше
+## Next
 
-- Следующий шаг: …
-- Ждёт решения владельца: …
+- Next step: …
+- Awaiting owner decision: …
+
+---
+Version 0.1.0 · 2026-12-07
