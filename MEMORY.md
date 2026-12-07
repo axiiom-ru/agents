@@ -9,12 +9,12 @@
 | Layer | What lives there | Rule |
 |---|---|---|
 | `canon/` | standing precepts: how to work with the owner, delivery, domain models | edit only when touching the topic |
-| `active/` | live contours: 1 file = 1 contour ("fin contour", "courier radii") | state changed → file rewritten |
+| `active/` | live contours: 1 file = 1 contour ("the payments contour", "courier radii rules") | state changed → file rewritten |
 | `archive/` | journal and retired material, dated | do not open; grep only when needed |
 
 ## The index (`MEMORY.md`)
 
-- One line per memory: `- [Title](file.md) — hook ≤200 chars`, newest-first.
+- One line per memory: `- [Title](file.md) — a memory hook of ≤200 chars`, newest-first.
 - Budget: ≤40 lines / ≤8 000 characters (system cap: 200 lines / 25 000 —
   trimmed with a WARNING at injection).
 - Moving a file = update its line in the same action (no slug registry:

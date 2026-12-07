@@ -35,7 +35,7 @@ defines them at adoption time.
 ## Iron rules
 
 - Never sign into anyone's accounts. The owner's accounts are sacrosanct.
-- Lock (`scripts/guard`): writing — only after an `--unlock` spoken by the owner.
+- Lock (`scripts/guard`): writing requires an owner-spoken `scripts/guard --unlock`.
 - Into `main` — only through non-author review and acceptance.
 - Secrets — never: not in code, not in documents, not in memory.
 - Sterility: no real names, brands, or prices (the tests/regression.py gate).
