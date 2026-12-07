@@ -20,7 +20,7 @@
    словарь меток: docs/KNOWLEDGE-BASE.md + schema/bus.json
 2. **УПРЯЖЬ** — контур harness v4.2: docs/harness/AGENT-HARNESS.md;
    навыки: skills/README.md (правки только в skills/, зеркала генерируются)
-3. **ПАМЯТЬ** — слои canon/active/archive: docs/MEMORY.md;
+3. **ПАМЯТЬ** — слои canon/active/archive: [MEMORY.md](./MEMORY.md);
    куда класть неживое: docs/ARCHIVE-MAP.md
 
 ## Первые пять минут
